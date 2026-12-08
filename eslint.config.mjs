@@ -16,7 +16,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ['apps/frontend/src/**/*.{ts,tsx}'],
+    files: ['apps/web/src/**/*.{ts,tsx}'],
     languageOptions: {
       globals: globals.browser,
     },
@@ -33,7 +33,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ['apps/backend/**/*.ts'],
+    files: ['apps/api/**/*.ts'],
     languageOptions: {
       globals: {
         ...globals.node,

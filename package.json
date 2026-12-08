@@ -2,8 +2,8 @@
   "name": "taskflow-ai",
   "private": true,
   "workspaces": [
-    "apps/backend",
-    "apps/frontend"
+    "apps/api",
+    "apps/web"
   ],
   "scripts": {
     "postinstall": "npm run prisma:generate --workspace @taskflow/api",
