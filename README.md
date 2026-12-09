@@ -218,6 +218,21 @@ Redis carries only job IDs. PostgreSQL temporarily holds draft input until the j
 
 Set `SENTRY_DSN` on the API and worker to report operational failures. JSON logs and Sentry events include allowlisted error codes and request and job IDs. They omit provider error text, credentials, prompts, project descriptions, and generated results. API responses include an `X-Request-Id` header for correlation.
 
+## Analytics
+
+Open **Analytics** in the organization navigation. The API endpoint is `GET /organizations/:orgId/analytics`. Use optional `projectId` to limit the report to one project. Verified organization membership grants the same project visibility as the projects API. Reports use a consistent database snapshot.
+
+Supply both `from` and `to` as `YYYY-MM-DD`, or omit them for the most recent 30 UTC calendar dates including today. The date range includes both dates and is capped at 366 days. The server uses the half-open interval from midnight on `from` to midnight after `to`. The application has no organization timezone setting yet, so UTC is the fallback for all reports.
+
+| Metric | Formula |
+| --- | --- |
+| Completed in range | Distinct task IDs recorded entering Done during the range, including tasks created in Done. Reopening or deleting a task does not erase its completion while its project exists. Multiple completions of the same task count once per range. |
+| Overdue in range | Current To do or In progress tasks whose deadline falls within the range and is strictly before the report time. Tasks without deadlines are excluded. |
+| Open per assignee | Current To do or In progress tasks assigned to each verified organization member. A task with multiple assignees counts once for each. An open task without a verified assignee counts as unassigned. |
+| Project progress | Current Done tasks divided by all current tasks in the project, rounded to the nearest whole percent. Empty projects show “No tasks.” |
+
+Workload and project progress are current snapshots, so the date filter applies to completions and overdue deadlines only. All metrics include subtasks. Completion history begins when the analytics migration is applied. Preexisting Done tasks count toward current progress, but their historical completion dates are unknown.
+
 ## Verification
 
 ```sh
