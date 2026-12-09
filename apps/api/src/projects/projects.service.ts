@@ -1,10 +1,12 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
-import { Prisma, TaskStatus } from '@prisma/client';
+import { ActivityAction, Prisma, TaskStatus } from '@prisma/client';
 import { OrganizationScope, verified } from '../organizations/organization-scope';
 import {
   CreateProject, CreateTask, LabelPath, MoveTask, PageQuery, ProjectPath, ProjectQuery, TaskPath, TaskQuery,
   UpdateProject, UpdateTask,
 } from './project.dto';
+
+import { recordActivity } from './project-activity';
 
 const pageOrder = [{ createdAt: 'desc' }, { id: 'desc' }] satisfies
   Prisma.ProjectOrderByWithRelationInput[];
@@ -55,9 +57,12 @@ export class ProjectsService {
   constructor(private readonly scope: OrganizationScope) {}
 
   createProject(actor: string, organizationId: string, input: CreateProject) {
-    return this.scope.manage(actor, organizationId, (tx) => tx.project.create({
-      data: { organizationId, name: input.name, description: input.description },
-    }));
+    return this.scope.manage(actor, organizationId, async (tx) => {
+      const project = await tx.project.create({ data: { organizationId, name: input.name, description: input.description } });
+      await recordActivity(tx, { organizationId, projectId: project.id }, actor,
+        ActivityAction.PROJECT_CREATED, project.id, project.name);
+      return project;
+    });
   }
 
   listProjects(actor: string, organizationId: string, { limit, offset, q }: ProjectQuery) {
@@ -79,17 +84,21 @@ export class ProjectsService {
     return this.scope.manage(actor, path.orgId, async (tx) => {
       const { organizationId, projectId } = projectScope(path);
       await this.project(tx, { organizationId, projectId });
-      return tx.project.update({
+      const project = await tx.project.update({
         where: { organizationId_id: { organizationId, id: projectId } },
         data: { name: input.name, description: input.description },
       });
+      await recordActivity(tx, { organizationId, projectId }, actor, ActivityAction.PROJECT_UPDATED, project.id, project.name);
+      return project;
     });
   }
 
   async deleteProject(actor: string, path: ProjectPath) {
     await this.scope.manage(actor, path.orgId, async (tx) => {
-      const deleted = await tx.project.deleteMany({ where: { organizationId: path.orgId, id: path.projectId } });
-      if (!deleted.count) throw new NotFoundException('Project not found');
+      const scope = projectScope(path);
+      const project = await this.project(tx, scope);
+      await tx.project.delete({ where: { organizationId_id: { organizationId: path.orgId, id: project.id } } });
+      await recordActivity(tx, scope, actor, ActivityAction.PROJECT_DELETED, project.id, project.name);
     });
   }
 
@@ -139,6 +148,7 @@ export class ProjectsService {
         data: { status: input.status, position: input.position },
       });
       const version = await this.advanceBoard(tx, scope);
+      await recordActivity(tx, scope, actor, ActivityAction.TASK_MOVED, task.id, task.title);
       return { task: taskResponse(task), version };
     });
   }
@@ -157,6 +167,7 @@ export class ProjectsService {
       });
       await this.replaceTaskLinks(tx, scope, task.id, assigneeIds, labelIds);
       await this.advanceBoard(tx, scope);
+      await recordActivity(tx, scope, actor, ActivityAction.TASK_CREATED, task.id, task.title);
       return taskResponse(await tx.task.findUniqueOrThrow({
         where: { organizationId_projectId_id: { ...scope, id: task.id } },
         include: taskLinks,
@@ -213,6 +224,7 @@ export class ProjectsService {
         where, include: taskLinks,
         data: { ...data, position, updatedAt: new Date() },
       });
+      await recordActivity(tx, scope, actor, ActivityAction.TASK_UPDATED, task.id, task.title);
       return taskResponse(task);
     });
   }
@@ -223,9 +235,10 @@ export class ProjectsService {
       const child = await tx.task.findFirst({ where: { ...scope, parentId: path.taskId }, select: { id: true } });
       if (child) throw new ConflictException('Move or delete subtasks before deleting this task');
       const current = await this.taskPosition(tx, path);
-      await tx.task.delete({ where: taskKey(path) });
+      const task = await tx.task.delete({ where: taskKey(path) });
       await this.closePosition(tx, scope, current);
       await this.advanceBoard(tx, scope);
+      await recordActivity(tx, scope, actor, ActivityAction.TASK_DELETED, task.id, task.title);
     });
   }
 
@@ -245,7 +258,9 @@ export class ProjectsService {
       const scope = projectScope(path);
       await this.project(tx, scope);
       await this.ensureUniqueLabel(tx, scope, name);
-      return tx.projectLabel.create({ data: { ...scope, name } });
+      const label = await tx.projectLabel.create({ data: { ...scope, name } });
+      await recordActivity(tx, scope, actor, ActivityAction.LABEL_CREATED, label.id, label.name);
+      return label;
     });
   }
 
@@ -259,14 +274,18 @@ export class ProjectsService {
       const where = { organizationId_projectId_id: { ...scope, id: path.labelId } };
       await this.label(tx, path);
       await this.ensureUniqueLabel(tx, scope, name, path.labelId);
-      return tx.projectLabel.update({ where, data: { name } });
+      const label = await tx.projectLabel.update({ where, data: { name } });
+      await recordActivity(tx, scope, actor, ActivityAction.LABEL_UPDATED, label.id, label.name);
+      return label;
     });
   }
 
   async deleteLabel(actor: string, path: LabelPath) {
     await this.scope.manage(actor, path.orgId, async (tx) => {
-      const deleted = await tx.projectLabel.deleteMany({ where: { ...projectScope(path), id: path.labelId } });
-      if (!deleted.count) throw new NotFoundException('Label not found');
+      const label = await this.label(tx, path);
+      const scope = projectScope(path);
+      await tx.projectLabel.delete({ where: { organizationId_projectId_id: { ...scope, id: label.id } } });
+      await recordActivity(tx, scope, actor, ActivityAction.LABEL_DELETED, label.id, label.name);
     });
   }
 

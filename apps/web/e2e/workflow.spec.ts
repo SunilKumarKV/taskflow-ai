@@ -1,22 +1,26 @@
 import { expect, test } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 
-test('register, verify, create a task, and move it on the board', async ({ page, request }) => {
+test('register, verify, create a task, and move it on the board', async ({ page, request, browser }) => {
   const suffix = randomUUID().slice(0, 8);
   const email = `workflow-${suffix}@example.test`;
+  const teammate = `teammate-${suffix}@example.test`;
   const password = 'a strong Playwright testing password';
   const organization = `Studio ${suffix}`;
   const title = 'Publish the first milestone';
+  async function emailCode(recipient: string, subject: string) {
+    const mailbox = 'http://127.0.0.1:4080/?' + new URLSearchParams({ email: recipient, subject });
+    await expect.poll(async () => (await request.get(mailbox)).status()).toBe(200);
+    return (await request.get(mailbox)).text();
+  }
+
   await page.goto('/register');
   await page.getByLabel('Email address').fill(email);
   await page.getByLabel('Password').fill(password);
   await page.getByRole('button', { name: 'Create account' }).click();
 
   await expect(page.getByRole('heading', { name: 'Verify your email' })).toBeVisible();
-  const params = new URLSearchParams({ email, subject: 'Verify your TaskFlow AI email' });
-  const mailbox = 'http://127.0.0.1:4080/?' + params;
-  await expect.poll(async () => (await request.get(mailbox)).status()).toBe(200);
-  const token = await (await request.get(mailbox)).text();
+  const token = await emailCode(email, 'Verify your TaskFlow AI email');
   await page.getByLabel('Verification code').fill(token);
   await page.getByRole('button', { name: 'Verify email' }).click();
   await expect(page.getByRole('heading', { name: 'Email verified' })).toBeVisible();
@@ -28,6 +32,27 @@ test('register, verify, create a task, and move it on the board', async ({ page,
   await page.getByLabel('Organization name').fill(organization);
   await page.getByRole('button', { name: 'Create organization' }).click();
   await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
+  const orgUrl = page.url();
+  const rest = 'http://localhost:4300';
+  expect((await request.post(rest + '/auth/register', { data: { email: teammate, password } })).status()).toBe(202);
+  const teammateCode = await emailCode(teammate, 'Verify your TaskFlow AI email');
+  expect((await request.post(rest + '/auth/verify-email', { data: { token: teammateCode } })).status()).toBe(204);
+  await page.getByRole('link', { name: 'Invitations', exact: true }).click();
+  await page.getByLabel('Email address').fill(teammate);
+  await page.getByRole('button', { name: 'Send invitation' }).click();
+  const invitation = await emailCode(teammate, 'Join a TaskFlow AI organization');
+
+  const recipient = await browser.newPage();
+  await recipient.goto(new URL('/sign-in', orgUrl).href);
+  await recipient.getByLabel('Email address').fill(teammate);
+  await recipient.getByLabel('Password').fill(password);
+  await recipient.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await recipient.getByRole('link', { name: 'Accept invitation' }).click();
+  await recipient.getByLabel('Invitation code').fill(invitation);
+  await recipient.getByRole('button', { name: 'Accept invitation' }).click();
+  await expect(recipient.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
+  await page.goto(orgUrl);
+
   await page.getByRole('button', { name: 'New workspace' }).click();
   await page.getByLabel('Workspace name').fill('Design team');
   await page.getByRole('button', { name: 'Create workspace' }).click();
@@ -51,6 +76,22 @@ test('register, verify, create a task, and move it on the board', async ({ page,
   await page.getByLabel('Description').fill('Review the launch checklist.');
   await page.getByRole('button', { name: 'Save task' }).click();
   await expect(page.getByText('Task saved.')).toBeVisible();
+  await page.getByLabel('Comment', { exact: true }).fill('The launch checklist is ready for review.');
+  await page.getByLabel('Mention a member').selectOption({ label: teammate });
+  await page.getByRole('button', { name: 'Add mention' }).click();
+  await page.getByRole('button', { name: 'Post comment' }).click();
+  await expect(page.getByText('The launch checklist is ready for review.', { exact: true })).toBeVisible();
+  await recipient.getByRole('link', { name: 'Notifications', exact: true }).click();
+  await expect(recipient.getByText(email + ' mentioned you', { exact: true })).toBeVisible();
+  await recipient.getByRole('button', { name: 'Mark as read' }).click();
+  await expect(recipient.getByText('Read', { exact: true })).toBeVisible();
+  await recipient.getByRole('link', { name: title, exact: true }).click();
+  await expect(recipient.getByText('The launch checklist is ready for review.', { exact: true })).toBeVisible();
+  await recipient.close();
+  await page.getByRole('link', { name: 'Back to board' }).click();
+
+  await page.getByRole('link', { name: 'Project activity' }).click();
+  await expect(page.getByText('commented on the task', { exact: false })).toBeVisible();
   await page.getByRole('link', { name: 'Back to board' }).click();
 
   const move = todo.getByRole('button', { name: 'Move ' + title });

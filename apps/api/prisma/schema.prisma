@@ -16,6 +16,7 @@ model User {
   sessions          RefreshSession[]
   memberships       OrganizationMember[]
   issuedInvitations OrganizationInvitation[]
+  taskComments      TaskComment[]
 }
 
 enum EmailTokenPurpose {
@@ -66,16 +67,18 @@ model Organization {
   workspaces  Workspace[]
   invitations OrganizationInvitation[]
   projects    Project[]
+  activity    ProjectActivity[]
 }
 
 model OrganizationMember {
   organizationId  String
   userId          String
-  role            OrganizationRole @default(MEMBER)
-  organization    Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  user            User             @relation(fields: [userId], references: [id], onDelete: Restrict)
+  role            OrganizationRole    @default(MEMBER)
+  organization    Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user            User                @relation(fields: [userId], references: [id], onDelete: Restrict)
   teams           TeamMember[]
   taskAssignments TaskAssignee[]
+  notifications   InAppNotification[]
 
   @@id([organizationId, userId])
   @@index([userId])
@@ -176,6 +179,7 @@ model Task {
   subtasks       Task[]         @relation("Subtasks")
   assignees      TaskAssignee[]
   labels         TaskLabel[]
+  comments       TaskComment[]
 
   @@unique([organizationId, projectId, id])
   @@unique([organizationId, projectId, status, position])
@@ -221,4 +225,69 @@ model TaskLabel {
 
   @@id([organizationId, projectId, taskId, labelId])
   @@index([organizationId, projectId, labelId, taskId])
+}
+
+enum ActivityAction {
+  PROJECT_CREATED
+  PROJECT_UPDATED
+  PROJECT_DELETED
+  TASK_CREATED
+  TASK_UPDATED
+  TASK_MOVED
+  TASK_DELETED
+  TASK_COMMENTED
+  LABEL_CREATED
+  LABEL_UPDATED
+  LABEL_DELETED
+}
+
+model ProjectActivity {
+  id             String         @id @default(uuid())
+  organizationId String
+  projectId      String
+  actorId        String
+  actorEmail     String
+  action         ActivityAction
+  resourceId     String
+  resourceName   String
+  createdAt      DateTime       @default(now())
+  organization   Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, projectId, createdAt, id])
+}
+
+model TaskComment {
+  id             String              @id @default(uuid())
+  organizationId String
+  projectId      String
+  taskId         String
+  authorId       String
+  requestId      String
+  body           String
+  mentionIds     String[]
+  createdAt      DateTime            @default(now())
+  task           Task                @relation(fields: [organizationId, projectId, taskId], references: [organizationId, projectId, id], onDelete: Cascade)
+  author         User                @relation(fields: [authorId], references: [id], onDelete: Restrict)
+  notifications  InAppNotification[]
+
+  @@unique([organizationId, id])
+  @@unique([organizationId, projectId, taskId, authorId, requestId])
+  @@index([organizationId, projectId, taskId, createdAt, id])
+  @@index([authorId])
+}
+
+model InAppNotification {
+  id             String             @id @default(uuid())
+  organizationId String
+  recipientId    String
+  commentId      String
+  readAt         DateTime?
+  createdAt      DateTime           @default(now())
+  recipient      OrganizationMember @relation(fields: [organizationId, recipientId], references: [organizationId, userId], onDelete: Cascade)
+  comment        TaskComment        @relation(fields: [organizationId, commentId], references: [organizationId, id], onDelete: Cascade)
+
+  @@unique([organizationId, recipientId, commentId])
+  @@index([organizationId, recipientId, createdAt, id])
+  @@index([organizationId, recipientId, readAt])
+  @@index([organizationId, commentId])
 }

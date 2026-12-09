@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowRight, Building2, FolderKanban, LayoutDashboard, LogOut, Mail, Menu, Plus, X } from 'lucide-react';
+import { ArrowRight, Bell, Building2, FolderKanban, LayoutDashboard, LogOut, Mail, Menu, Plus, X } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
 import {
   Link, Navigate, NavLink, Outlet, Route, Routes, useLocation, useMatch, useNavigate, useOutletContext, useParams,
@@ -9,6 +9,7 @@ import { AuthScreen } from './auth';
 import { useSession, useSignOut } from './session';
 import type { OrgContext } from './organization-context';
 import { BoardPage, TaskDetail } from './board';
+import { Notifications, ProjectActivity } from './collaboration';
 import { Dashboard, Invitations, Projects, WorkspacePage } from './organization';
 import { Brand, ErrorNotice, Loading } from './ui';
 
@@ -53,6 +54,7 @@ function Shell({ account }: { account: Account }) {
         {active && <>
           <NavLink to={prefix} end><LayoutDashboard size={18} /> Dashboard</NavLink>
           <NavLink to={prefix + '/projects'}><FolderKanban size={18} /> Projects</NavLink>
+          <NavLink to={prefix + '/notifications'}><Bell size={18} /> Notifications</NavLink>
           {active.role !== 'MEMBER' && <NavLink to={prefix + '/invitations'}><Mail size={18} /> Invitations</NavLink>}
         </>}
         <NavLink to="/organizations/new"><Plus size={18} /> New organization</NavLink>
@@ -140,6 +142,8 @@ export default function App() {
         <Route index element={<Dashboard />} />
         <Route path="projects" element={<Projects />} />
         <Route path="projects/:projectId" element={<BoardPage />} />
+        <Route path="projects/:projectId/activity" element={<ProjectActivity />} />
+        <Route path="notifications" element={<Notifications />} />
         <Route path="projects/:projectId/tasks/:taskId" element={<TaskDetail />} />
         <Route path="workspaces/:workspaceId" element={<WorkspacePage />} />
         <Route path="invitations" element={<Invitations />} />
