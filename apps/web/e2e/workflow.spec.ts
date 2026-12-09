@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
+import { writeFile } from 'node:fs/promises';
 
 test('release smoke: auth, invitations, tenant isolation, board persistence and queued AI approval', async ({ page, request, browser }, testInfo) => {
   const suffix = randomUUID().slice(0, 8);
@@ -241,6 +242,36 @@ test('release smoke: auth, invitations, tenant isolation, board persistence and 
   await expect(todo.getByRole('link', { name: 'Approve the release checklist' })).toBeVisible();
   await expect(todo.getByRole('link', { name: 'Schedule a review' })).toHaveCount(0);
 
+  await page.getByRole('link', { name: 'Weekly Report', exact: true }).click();
+  const reportText = page.getByRole('textbox', { name: 'Report text' });
+  await expect(reportText).toBeVisible();
+  await page.getByLabel('From', { exact: true }).fill(new Date(Date.now() - 86_400_000).toISOString().slice(0, 10));
+  await page.getByLabel('Through', { exact: true }).fill(new Date().toISOString().slice(0, 10));
+  await page.getByRole('button', { name: 'Preview report' }).click();
+  await expect(reportText).toHaveValue(new RegExp(title));
+  expect(await reportText.inputValue()).not.toContain('The launch checklist is ready for review.');
+  const draftReport = page.getByRole('button', { name: 'Draft an introduction with AI' });
+  await page.route('**/weekly-report/draft', (route) => route.fulfill({
+    status: 503, json: { message: 'Demo provider unavailable' },
+    headers: { 'Access-Control-Allow-Origin': 'http://localhost:4173', 'Access-Control-Allow-Credentials': 'true' },
+  }));
+  await draftReport.click();
+  await expect(page.getByRole('alert')).toContainText('AI drafting is unavailable');
+  await expect(reportText).toHaveValue(new RegExp(title));
+  await page.unroute('**/weekly-report/draft');
+  await draftReport.click();
+  await page.getByRole('button', { name: 'Add introduction' }).click();
+  await expect(reportText).toHaveValue(/The team completed 1 item during this period/);
+  const editedReport = (await reportText.inputValue()).replace('The team completed', 'We completed');
+  await reportText.fill(editedReport);
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.getByRole('button', { name: 'Copy plain text' }).click();
+  await expect(page.getByText('Report copied.')).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(editedReport);
+  const samplePath = testInfo.outputPath('weekly-client-report.txt');
+  await writeFile(samplePath, editedReport);
+  await testInfo.attach('weekly-client-report', { path: samplePath, contentType: 'text/plain' });
+
   await page.getByRole('button', { name: 'Open navigation' }).click();
   await page.getByRole('link', { name: 'Analytics', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Analytics', exact: true })).toBeVisible();
@@ -261,6 +292,6 @@ test('release smoke: auth, invitations, tenant isolation, board persistence and 
   const plan = page.getByRole('region', { name: 'Plan usage table' });
   await expect(plan.getByRole('row', { name: 'Projects 1 5 Available' })).toBeVisible();
   await expect(plan.getByRole('row', { name: 'Active members 2 10 Available' })).toBeVisible();
-  await expect(plan.getByRole('row', { name: 'AI requests today 2 20 Available' })).toBeVisible();
+  await expect(plan.getByRole('row', { name: 'AI requests today 3 20 Available' })).toBeVisible();
 
 });

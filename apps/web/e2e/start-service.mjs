@@ -8,6 +8,9 @@ import bootstrap from '../../api/dist/start-api.js';
 
 const fake = {
   isConfigured: () => true,
+  async generateClientReport({ completed }) {
+    return { introduction: `The team completed ${completed} item during this period.` };
+  },
   async generateTaskDrafts() {
     return { drafts: [
       { title: 'Prepare the launch checklist', description: 'Draft the steps for release day.', priority: 'HIGH' },

@@ -299,6 +299,16 @@ Supply both `from` and `to` as `YYYY-MM-DD`, or omit them for the most recent 30
 
 Workload and project progress are current snapshots, so the date filter applies to completions and overdue deadlines only. All metrics include subtasks. Completion history begins when the analytics migration is applied. Preexisting Done tasks count toward current progress, but their historical completion dates are unknown.
 
+## Weekly client reports
+
+Open **Weekly Report** from a project board to preview, edit, and copy a plain-text report. It defaults to the previous completed Monday through Sunday in the organization's timezone. Owners and admins can set an IANA timezone in **Settings**. New and existing organizations default to UTC.
+
+- **Completed work** counts each task once when its recorded completion falls between the first local day and the end of the last local day, even if the task was reopened. The report uses current titles and summarizes deleted tasks as a count.
+- **Current blockers** are possible blockers identified from tasks that are open and overdue at preview time, regardless of when they were created.
+- **Upcoming work** lists tasks that are open at preview time and due in the seven local calendar days after the selected end date. Deadlines already past appear under current blockers.
+
+The text uses the project name and task titles. It excludes project briefs, task descriptions, assignees, comments, and activity details. Optional AI drafting queues a suggested introduction based on report dates and counts through the existing worker and quota. The project-data report is available without AI. Review and edit the text before sharing.
+
 ## Organization plans and usage
 
 | Plan | Projects | Active members | AI requests per UTC day |

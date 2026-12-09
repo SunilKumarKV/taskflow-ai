@@ -57,6 +57,8 @@ class FakeInsightsProvider implements AiProvider {
     ...commentary, suggestedPriorities: [], potentialDelays: [],
   });
 
+  async generateClientReport() { return undefined; }
+
   isConfigured() { return true; }
 
   async generateTaskDrafts() {

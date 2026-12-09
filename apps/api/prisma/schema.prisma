@@ -78,6 +78,7 @@ model Organization {
   planChangedAt  DateTime?                @db.Timestamptz(3)
   billingEvents  BillingPlanEvent[]
   firstTaskDone  OrganizationFirstTaskDone?
+  timezone       String                   @default("UTC")
 }
 
 model OrganizationMember {
@@ -317,6 +318,7 @@ enum AiTaskStatus {
 enum AiRequestKind {
   TASK_DRAFTS
   PROJECT_INSIGHTS
+  WEEKLY_CLIENT_REPORT
 }
 
 model AiTaskRequest {

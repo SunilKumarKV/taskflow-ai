@@ -90,6 +90,12 @@ export class OrganizationsService {
       tx.organization.update({ where: { id: organizationId }, data: { name } }));
   }
 
+  setTimezone(userId: string, organizationId: string, timezone: string) {
+    return this.scope.manage(userId, organizationId, (tx) => tx.organization.update({
+      where: { id: organizationId }, data: { timezone }, select: { timezone: true },
+    }));
+  }
+
   listMembers(userId: string, organizationId: string) {
     return this.scope.read(userId, organizationId, (tx) => tx.organizationMember.findMany({
       where: { organizationId, user: verified }, select: memberSelect, orderBy: { userId: 'asc' },

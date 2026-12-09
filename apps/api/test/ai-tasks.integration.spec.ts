@@ -47,6 +47,8 @@ class FakeProvider implements AiProvider {
   available = true;
   generate: (signal: AbortSignal) => Promise<unknown> = async () => preview;
 
+  async generateClientReport() { return undefined; }
+
   isConfigured() { return this.available; }
 
   async generateProjectInsights() { return undefined; }
