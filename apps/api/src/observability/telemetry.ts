@@ -8,9 +8,10 @@ const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const eventNames = [
   'api_started', 'worker_started', 'request_failed', 'job_queued', 'job_running',
   'job_completed', 'job_retry', 'job_failed', 'queue_unavailable', 'startup_failed',
+  'project_created', 'ai_drafts_approved', 'invitation_accepted', 'first_task_moved_to_done',
 ] as const;
 type EventName = typeof eventNames[number];
-type Context = { requestId?: string; jobId?: string; attempt?: number; code?: string };
+type Context = { organizationId?: string; requestId?: string; jobId?: string; attempt?: number; code?: string };
 const safeCodes = new Set([
   'INVALID_OUTPUT', 'TIMED_OUT', 'PROVIDER_FAILED', 'ACCESS_REVOKED', 'PROJECT_CHANGED',
   'INTERRUPTED', 'INTERNAL', 'QUEUE_UNAVAILABLE', 'BOOTSTRAP',
@@ -67,7 +68,7 @@ export class Telemetry implements OnApplicationShutdown {
       code: safeCode(context.code),
     };
     process.stdout.write(JSON.stringify({
-      time: new Date().toISOString(), level, event, ...identifiers,
+      time: new Date().toISOString(), level, event, ...identifiers, organizationId: safeId(context.organizationId),
       attempt: Number.isInteger(context.attempt) ? context.attempt : undefined,
     }) + '\n');
     if (level === 'error' && this.enabled) {

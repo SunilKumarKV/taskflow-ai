@@ -6,6 +6,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { AddressInfo } from 'node:net';
 import { AuthMail } from '../src/auth/auth-mail';
 import { AuthService, digest } from '../src/auth/auth.service';
+import { Telemetry } from '../src/observability/telemetry';
 import { OrganizationsModule } from '../src/organizations/organizations.module';
 import { OrganizationsService } from '../src/organizations/organizations.service';
 import { PrismaService } from '../src/prisma.service';
@@ -131,6 +132,30 @@ integration('organizations HTTP lifecycle (PostgreSQL)', () => {
 
     expect(await (await request(bob, `/${b.id}/workspaces/${wb.id}`)).json()).toMatchObject({ name: wb.name, teams: [tb] });
     expect(await (await request(bob, `/${b.id}/members`)).json()).toHaveLength(1);
+  });
+
+  it('derives organization-scoped progress from live invitation and membership records', async () => {
+    const [owner, teammate, outsider] = await Promise.all([account(), account(), account()]);
+    const org = await create(owner, '', 'Pilot organization');
+    const other = await create(outsider, '', 'Separate organization');
+    const progress = (organizationId = org.id) => `/${organizationId}/onboarding`;
+    const telemetry = jest.spyOn(app.get(Telemetry), 'record');
+
+    expect(await (await request(owner, progress())).json()).toEqual({
+      projectId: null, hasTask: false, hasTeammateInvitation: false,
+    });
+    const pending = await invite(owner, org.id, teammate);
+    expect(await (await request(owner, progress())).json()).toMatchObject({ hasTeammateInvitation: true });
+    await db.organizationInvitation.update({ where: { id: pending.id }, data: { expiresAt: new Date(0) } });
+    expect(await (await request(owner, progress())).json()).toMatchObject({ hasTeammateInvitation: false });
+    const fresh = await invite(owner, org.id, teammate);
+    expect((await accept(teammate, fresh.token)).status).toBe(200);
+    expect((await accept(teammate, fresh.token)).status).toBe(404);
+    expect(await (await request(teammate, progress())).json()).toMatchObject({ hasTeammateInvitation: true });
+    expect((await request(outsider, progress())).status).toBe(404);
+    expect(await (await request(outsider, progress(other.id))).json()).toMatchObject({ hasTeammateInvitation: false });
+    expect(telemetry.mock.calls).toEqual([['invitation_accepted', { organizationId: org.id }]]);
+    telemetry.mockRestore();
   });
 
   it('binds invitation digests to verified emails and rejects expiry, replacement and replay', async () => {

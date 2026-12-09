@@ -15,6 +15,7 @@ Set private values in the hosting dashboards or secret manager. Keep the API and
 | Variable | Where to set it | Purpose |
 | --- | --- | --- |
 | `VITE_API_URL` | Vercel | Public HTTPS API origin |
+| `VITE_SUPPORT_EMAIL` | Vercel, optional | Public feedback mailbox. Rebuild the frontend after changing it |
 | `NODE_ENV`, `NODE_VERSION` | Render runtime group | Production mode and Node.js 22 |
 | `PORT` | Render API | Render assigns the listening port |
 | `FRONTEND_ORIGIN` | Render runtime group, manually | Exact approved HTTPS frontend origin for CORS, auth CSRF checks, and Socket.IO |

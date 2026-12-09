@@ -1,8 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowDownRight, ArrowLeft, ArrowRight, Building2, FolderKanban, Layers3, Mail, Plus, Search } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api, type Invitation, type Named, type Page, type Project, type Workspace, orgKey, orgPath, write } from './api';
+import { PilotChecklist } from './pilot-checklist';
 import { useOrg } from './organization-context';
 import { readableDate } from './api';
 import { Empty, ErrorNotice, Loading } from './ui';
@@ -23,6 +24,7 @@ export function Dashboard() {
   return <>
     <div className="page-heading"><div><h1>Dashboard</h1><p>Overview of {org.organization.name}.</p></div>
       <Link className="button primary" to={base + '/projects'}>View projects <ArrowRight size={16} /></Link></div>
+    <PilotChecklist />
     <div className="metrics">
       <div className="panel metric"><span><FolderKanban size={18} /> Projects</span><strong>{projects.data?.total ?? '—'}</strong></div>
       <div className="panel metric"><span><Layers3 size={18} /> Workspaces</span><strong>{org.workspaces.length}</strong></div>
@@ -74,6 +76,7 @@ export function WorkspacePage() {
     <ErrorNotice error={workspace.error} />{workspace.isPending && <Loading />}
     {workspace.data && <>
       <div className="page-heading"><div><h1>{workspace.data.name}</h1><p>Workspace teams</p></div></div>
+      <PilotChecklist />
       <div className="panel dashboard-section">{workspace.data.teams.map((team) =>
         <div className="dashboard-row" key={team.id}><Layers3 size={18} /><strong>{team.name}</strong></div>)}
         {workspace.data.teams.length === 0 && <Empty title="No teams in this workspace yet" />}
@@ -91,14 +94,16 @@ function ProjectDirectory() {
   const { org, orgId } = useOrg();
   const navigate = useNavigate();
   const client = useQueryClient();
+  const [params] = useSearchParams();
   const [search, setSearch] = useState('');
   const [offset, setOffset] = useState(0);
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState(() => params.get('new') === '1' && org.role !== 'MEMBER');
   const projects = useQuery(projectQuery(orgId, search.trim(), offset));
   const mutation = useMutation({
     mutationFn: (data: object) => write<Project>(orgPath(orgId) + '/projects', data),
     onSuccess: (project) => {
       void client.invalidateQueries({ queryKey: orgKey(orgId, 'projects') });
+      void client.invalidateQueries({ queryKey: orgKey(orgId, 'onboarding') });
       navigate(`/org/${orgId}/projects/${project.id}`);
     },
   });
@@ -147,11 +152,15 @@ function InvitationManager() {
   });
   const invite = useMutation({
     mutationFn: (data: object) => write<Invitation>(path, data),
-    onSuccess: () => client.invalidateQueries({ queryKey }),
+    onSuccess: () => Promise.all([
+      client.invalidateQueries({ queryKey }), client.invalidateQueries({ queryKey: orgKey(orgId, 'onboarding') }),
+    ]),
   });
   const cancel = useMutation({
     mutationFn: (id: string) => api(path + '/' + id, { method: 'DELETE' }),
-    onSuccess: () => client.invalidateQueries({ queryKey }),
+    onSuccess: () => Promise.all([
+      client.invalidateQueries({ queryKey }), client.invalidateQueries({ queryKey: orgKey(orgId, 'onboarding') }),
+    ]),
   });
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

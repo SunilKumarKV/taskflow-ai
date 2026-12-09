@@ -18,6 +18,11 @@ import { Notifications, ProjectActivity } from './collaboration';
 import { Dashboard, Invitations, Projects, WorkspacePage } from './organization';
 import { Brand, ErrorNotice, Loading } from './ui';
 
+const supportAddress = import.meta.env.VITE_SUPPORT_EMAIL?.trim();
+const feedbackHref = supportAddress && /^[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(supportAddress)
+  ? `mailto:${supportAddress}`
+  : undefined;
+
 const organizationsKey = (account: Account) => ['organizations', account.id] as const;
 
 function Protected() {
@@ -70,6 +75,7 @@ function Shell({ account }: { account: Account }) {
         </>}
         <NavLink to="/organizations/new"><Plus size={18} /> New organization</NavLink>
         <NavLink to="/invitations/accept"><Mail size={18} /> Accept invitation</NavLink>
+        {feedbackHref && <a href={feedbackHref}><Mail size={18} /> Send feedback</a>}
       </nav>
       <div className="sidebar-bottom">
         <ErrorNotice error={signOut.error} />
@@ -121,7 +127,10 @@ function Onboarding({ accept = false }: { accept?: boolean }) {
       (await write<{ organizationId: string }>('/organizations/invitations/accept', { token: value })).organizationId :
       (await write<Named>('/organizations', { name: value })).id,
     onSuccess: async (id) => {
-      await client.invalidateQueries({ queryKey: organizationsKey(account) });
+      await Promise.all([
+        client.invalidateQueries({ queryKey: organizationsKey(account) }),
+        client.invalidateQueries({ queryKey: orgKey(id, 'onboarding') }),
+      ]);
       navigate(`/org/${id}`);
     },
   });

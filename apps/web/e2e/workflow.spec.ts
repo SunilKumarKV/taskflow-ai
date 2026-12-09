@@ -32,6 +32,10 @@ test('release smoke: auth, invitations, tenant isolation, board persistence and 
   await page.getByLabel('Organization name').fill(organization);
   await page.getByRole('button', { name: 'Create organization' }).click();
   await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
+  const navigation = page.getByRole('navigation', { name: 'Main navigation' });
+  const checklist = page.getByRole('region', { name: 'Get started' });
+  await expect(checklist.getByText('0 of 3 complete')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Send feedback' })).toHaveAttribute('href', 'mailto:pilot@example.test');
   const orgUrl = page.url();
   const rest = 'http://localhost:4300';
   expect((await request.post(rest + '/auth/register', { data: { email: teammate, password } })).status()).toBe(202);
@@ -41,6 +45,8 @@ test('release smoke: auth, invitations, tenant isolation, board persistence and 
   await page.getByLabel('Email address').fill(teammate);
   await page.getByRole('button', { name: 'Send invitation' }).click();
   const invitation = await emailCode(teammate, 'Join a TaskFlow AI organization');
+  await navigation.getByRole('link', { name: 'Dashboard', exact: true }).click();
+  await expect(checklist.getByText('1 of 3 complete')).toBeVisible();
 
   const recipient = await browser.newPage(process.env.PORTFOLIO_VIDEO === '1' ? {
     recordVideo: { dir: testInfo.outputPath('teammate') },
@@ -76,12 +82,19 @@ test('release smoke: auth, invitations, tenant isolation, board persistence and 
   await expect(page.getByRole('option', { name: 'Design team' })).toHaveCount(1);
   await page.getByLabel('Workspace', { exact: true }).selectOption({ label: 'Design team' });
   await expect(page.getByRole('heading', { name: 'Design team' })).toBeVisible();
-  await page.getByRole('link', { name: 'Projects', exact: true }).click();
-  await page.getByRole('button', { name: 'New project' }).click();
+  await expect(checklist.getByText('1 of 3 complete')).toBeVisible();
+  await navigation.getByRole('link', { name: 'Dashboard', exact: true }).click();
+  await checklist.getByRole('link', { name: 'Create project' }).click();
   await page.getByLabel('Project name').fill('Product launch');
   await page.getByRole('button', { name: 'Create project' }).click();
 
   await expect(page.getByRole('heading', { name: 'Product launch' })).toBeVisible();
+  await page.getByRole('link', { name: 'draft tasks with AI' }).click();
+  await expect(page.getByLabel('Project description')).toBeVisible();
+  await page.getByRole('link', { name: 'Back to board' }).click();
+  await navigation.getByRole('link', { name: 'Dashboard', exact: true }).click();
+  await expect(checklist.getByText('2 of 3 complete')).toBeVisible();
+  await checklist.getByRole('link', { name: 'Open project' }).click();
   await page.getByRole('button', { name: 'New task', exact: true }).click();
   await page.getByLabel('Task title').fill(title);
   await page.getByRole('button', { name: 'Create task' }).click();
@@ -160,6 +173,7 @@ test('release smoke: auth, invitations, tenant isolation, board persistence and 
   await page.getByRole('button', { name: 'Create organization' }).click();
   await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
   await expect(page.getByText('No projects yet')).toBeVisible();
+  await expect(checklist.getByText('0 of 3 complete')).toBeVisible();
   await page.getByRole('button', { name: 'Open navigation' }).click();
   await page.getByRole('link', { name: 'Projects', exact: true }).click();
   await page.getByRole('button', { name: 'New project' }).click();
@@ -170,6 +184,7 @@ test('release smoke: auth, invitations, tenant isolation, board persistence and 
   const privateApiPath = new URL(privateProjectUrl).pathname.replace('/org/', '/organizations/');
   const impostor = { Authorization: `Bearer ${recipientToken}` };
   expect((await request.get(rest + privateApiPath + '/board', { headers: impostor })).status()).toBe(404);
+  expect((await request.get(rest + privateApiPath.split('/projects/')[0] + '/onboarding', { headers: impostor })).status()).toBe(404);
   expect((await request.post(rest + privateApiPath + '/tasks', {
     headers: impostor, data: { title: 'Unauthorized task' },
   })).status()).toBe(404);
@@ -181,6 +196,9 @@ test('release smoke: auth, invitations, tenant isolation, board persistence and 
   await recipient.close();
   await page.getByRole('button', { name: 'Open navigation' }).click();
   await page.getByLabel('Organization', { exact: true }).selectOption({ label: organization });
+  await expect(checklist.getByText('3 of 3 complete')).toBeVisible();
+  await page.reload();
+  await expect(checklist.getByText('3 of 3 complete')).toBeVisible();
   await expect(page.getByRole('link', { name: /Product launch/ })).toBeVisible();
 
   await page.getByRole('link', { name: /Product launch/ }).click();

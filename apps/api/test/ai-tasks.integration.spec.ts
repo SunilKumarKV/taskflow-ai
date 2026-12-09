@@ -148,6 +148,11 @@ integration('AI task preview and approval (PostgreSQL)', () => {
     expect(result.drafts).toEqual(preview.drafts);
     expect(await db.task.count({ where: { projectId: created.id } })).toBe(0);
 
+    const progress = `/organizations/${created.organizationId}/onboarding`;
+    expect(await (await request(member, progress)).json()).toEqual({
+      projectId: created.id, hasTask: false, hasTeammateInvitation: true,
+    });
+    const telemetry = jest.spyOn(app.get(Telemetry), 'record');
     const approvalPath = drafts + '/' + result.requestId + '/approve';
     const selection = { drafts: [{ ...result.drafts[1], title: 'Edited title', priority: TaskPriority.LOW }] };
     expect((await request(owner, approvalPath, 'POST', selection)).status).toBe(404);
@@ -160,6 +165,11 @@ integration('AI task preview and approval (PostgreSQL)', () => {
       request(member, approvalPath, 'POST', selection),
     ]);
     expect(attempts.map(({ status }) => status).sort()).toEqual([201, 409]);
+    expect(telemetry.mock.calls.filter(([event]) => event === 'ai_drafts_approved')).toEqual([
+      ['ai_drafts_approved', { organizationId: created.organizationId }],
+    ]);
+    telemetry.mockRestore();
+    expect(await (await request(member, progress)).json()).toMatchObject({ hasTask: true });
     expect(await (await request(member, projectPath + '/board')).json()).toMatchObject({
       version: 1,
       columns: [

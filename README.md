@@ -81,6 +81,7 @@ Set values in the root [environment template](.env.example) copied to `.env`. Th
 | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `POSTGRES_PORT`, `REDIS_PORT` | Local Compose configuration |
 | `DATABASE_URL`, `REDIS_URL`, `AI_QUEUE_PREFIX` | Shared application database and queue configuration |
 | `PORT`, `FRONTEND_ORIGIN`, `VITE_API_URL` | API port, exact allowed frontend origin, and public browser API origin |
+| `VITE_SUPPORT_EMAIL` | Optional public support mailbox for the Send feedback link |
 | `AUTH_JWT_SECRET`, `AUTH_SMTP_URL`, `AUTH_MAIL_FROM` | Local token signing and email delivery |
 | `GEMINI_API_KEY`, `GEMINI_MODEL`, `AI_TIMEOUT_MS`, `AI_DAILY_LIMIT` | Server-side Gemini configuration and optional plan quota ceiling |
 | `REALTIME_DATABASE_URL`, `SENTRY_DSN` | Optional direct PostgreSQL connection for realtime and backend error reporting |
@@ -99,6 +100,12 @@ The first endpoint checks PostgreSQL. The second checks PostgreSQL and Redis and
 Open <http://localhost:5173> to create an account, verify your email, and sign in. Create or join an organization to see its dashboard and projects. Use the organization switcher in the navigation and the workspace switcher in the header. Workspaces show their teams, and projects are listed for the selected organization.
 
 Open a project to see its board. Drop a card on another card to insert it before that card, or drop on the column background to append it. The card's **Move** button also opens a keyboard-accessible form for choosing a column and position. The board updates immediately and restores its previous order if the move fails. If another update wins, the browser loads the latest order so you can retry.
+
+### Pilot onboarding
+
+The dashboard and workspace pages share one checklist based on live organization records. It marks project and task setup complete while at least one project and task exist, including approved drafts. The invitation step is complete when a usable invitation is pending or the organization has at least two verified members. Progress can change if records are deleted or a pending invitation expires. The checklist reveals no invite addresses or tokens.
+
+Activation logs use the existing structured telemetry. Project creation, draft approval, and new membership through invitation acceptance are logged after commit. The first successful transition into Done per organization is tracked from this release onward, whether it comes from the board or task details. The log includes only the event name and organization identifier alongside standard log metadata. Creating a task directly in Done does not count as a move.
 
 ## Authentication API
 

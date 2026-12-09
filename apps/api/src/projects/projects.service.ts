@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { ActivityAction, AiRequestKind, AiTaskStatus, Prisma, TaskStatus } from '@prisma/client';
 import { EntitlementsService } from '../billing/entitlements.service';
+import { Telemetry } from '../observability/telemetry';
 import { OrganizationScope, verified } from '../organizations/organization-scope';
 import {
   CreateProject, CreateTask, LabelPath, MoveTask, PageQuery, ProjectPath, ProjectQuery, TaskPath, TaskQuery,
@@ -56,16 +57,22 @@ function taskData(input: UpdateTask) {
 
 @Injectable()
 export class ProjectsService {
-  constructor(private readonly scope: OrganizationScope, private readonly entitlements: EntitlementsService) {}
+  constructor(
+    private readonly scope: OrganizationScope,
+    private readonly entitlements: EntitlementsService,
+    private readonly telemetry: Telemetry,
+  ) {}
 
-  createProject(actor: string, organizationId: string, input: CreateProject) {
-    return this.scope.manage(actor, organizationId, async (tx, membership) => {
+  async createProject(actor: string, organizationId: string, input: CreateProject) {
+    const project = await this.scope.manage(actor, organizationId, async (tx, membership) => {
       await this.entitlements.assertAvailable(tx, membership.organization, 'projects');
       const project = await tx.project.create({ data: { organizationId, name: input.name, description: input.description } });
       await recordActivity(tx, { organizationId, projectId: project.id }, actor,
         ActivityAction.PROJECT_CREATED, project.id, project.name);
       return project;
     });
+    this.telemetry.record('project_created', { organizationId });
+    return project;
   }
 
   listProjects(actor: string, organizationId: string, { limit, offset, q }: ProjectQuery) {
@@ -126,8 +133,8 @@ export class ProjectsService {
     });
   }
 
-  moveTask(actor: string, path: TaskPath, input: MoveTask) {
-    return this.scope.write(actor, path.orgId, async (tx) => {
+  async moveTask(actor: string, path: TaskPath, input: MoveTask) {
+    const { firstDone, ...result } = await this.scope.write(actor, path.orgId, async (tx) => {
       const scope = projectScope(path);
       const project = await this.project(tx, scope);
       const current = await this.taskPosition(tx, path);
@@ -152,8 +159,11 @@ export class ProjectsService {
       });
       const version = await this.advanceBoard(tx, scope);
       await recordActivity(tx, scope, actor, ActivityAction.TASK_MOVED, task.id, task.title);
-      return { task: taskResponse(task), version };
+      const firstDone = await this.markFirstTaskDone(tx, path.orgId, current.status, input.status);
+      return { task: taskResponse(task), version, firstDone };
     });
+    if (firstDone) this.telemetry.record('first_task_moved_to_done', { organizationId: path.orgId });
+    return result;
   }
 
   createTask(actor: string, path: ProjectPath, input: CreateTask) {
@@ -166,8 +176,8 @@ export class ProjectsService {
     });
   }
 
-  approveDraftTasks(actor: string, path: ProjectPath, requestId: string, drafts: TaskDraft[]) {
-    return this.scope.write(actor, path.orgId, async (tx) => {
+  async approveDraftTasks(actor: string, path: ProjectPath, requestId: string, drafts: TaskDraft[]) {
+    const result = await this.scope.write(actor, path.orgId, async (tx) => {
       const scope = projectScope(path);
       await this.project(tx, scope);
       const where = { id: requestId, ...scope, actorId: actor, kind: AiRequestKind.TASK_DRAFTS };
@@ -189,6 +199,8 @@ export class ProjectsService {
       });
       return { tasks };
     });
+    this.telemetry.record('ai_drafts_approved', { organizationId: path.orgId });
+    return result;
   }
 
   private async appendTask(tx: Prisma.TransactionClient, scope: ProjectScope, actor: string, input: CreateTask) {
@@ -238,8 +250,8 @@ export class ProjectsService {
     });
   }
 
-  updateTask(actor: string, path: TaskPath, input: UpdateTask) {
-    return this.scope.write(actor, path.orgId, async (tx) => {
+  async updateTask(actor: string, path: TaskPath, input: UpdateTask) {
+    const { task, firstDone } = await this.scope.write(actor, path.orgId, async (tx) => {
       const scope = projectScope(path);
       const where = taskKey(path);
       const existing = await this.taskPosition(tx, path);
@@ -258,8 +270,21 @@ export class ProjectsService {
         data: { ...data, position, updatedAt: new Date() },
       });
       await recordActivity(tx, scope, actor, ActivityAction.TASK_UPDATED, task.id, task.title);
-      return taskResponse(task);
+      const firstDone = await this.markFirstTaskDone(tx, path.orgId, existing.status, data.status);
+      return { task: taskResponse(task), firstDone };
     });
+    if (firstDone) this.telemetry.record('first_task_moved_to_done', { organizationId: path.orgId });
+    return task;
+  }
+
+  private async markFirstTaskDone(
+    tx: Prisma.TransactionClient, organizationId: string, from: TaskStatus, to: TaskStatus | undefined,
+  ) {
+    if (from === TaskStatus.DONE || to !== TaskStatus.DONE) return false;
+    const { count } = await tx.organizationFirstTaskDone.createMany({
+      data: { organizationId }, skipDuplicates: true,
+    });
+    return count === 1;
   }
 
   async deleteTask(actor: string, path: TaskPath) {
