@@ -33,17 +33,19 @@ well, run `docker compose down --volumes`.
 
 ## Verify connectivity
 
-Open <http://localhost:5173>; the status badge should show **Connected**. The
-API can also be checked directly:
+Check the API directly.
 
 ```sh
 curl --fail http://localhost:3000/health
 ```
 
-It should return `{"status":"ok"}`. To verify the unavailable state, run
-`npm run db:down` and refresh the web page; the badge should show
-**Unavailable** and the health endpoint should return HTTP 503. Restore the
-database with `npm run db:up`.
+It should return `{"status":"ok"}`. The endpoint returns HTTP 503 while the database is unavailable.
+
+## Web workflows
+
+Open <http://localhost:5173> to create an account, verify your email, and sign in. Create or join an organization to see its dashboard and projects. Use the organization switcher in the navigation and the workspace switcher in the header. Workspaces show their teams, and projects are listed for the selected organization.
+
+Open a project to see its board. Drop a card on another card to insert it before that card, or drop on the column background to append it. The card's **Move** button also opens a keyboard-accessible form for choosing a column and position. The board updates immediately and restores its previous order if the move fails. If another update wins, the browser loads the latest order so you can retry.
 
 ## Authentication API
 
@@ -168,3 +170,10 @@ The auth, organization, and project integration suites use a test email adapter 
 provides the database and applies migrations. To run it locally, apply the Prisma migrations
 to a disposable PostgreSQL database, then run `AUTH_TEST_DATABASE_URL=<connection-url> npm test`.
 The integration suites are skipped when that variable is unset.
+
+The Playwright workflow uses the real frontend, NestJS API, PostgreSQL, and a local SMTP mailbox. Apply migrations to a disposable database, then run the following commands. CI provisions this database automatically.
+
+```sh
+npx playwright install chromium
+E2E_DATABASE_URL=<connection-url> npm run test:e2e --workspace @taskflow/web
+```

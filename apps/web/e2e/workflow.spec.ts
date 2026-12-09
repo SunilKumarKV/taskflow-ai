@@ -1,0 +1,102 @@
+import { expect, test } from '@playwright/test';
+import { randomUUID } from 'node:crypto';
+
+test('register, verify, create a task, and move it on the board', async ({ page, request }) => {
+  const suffix = randomUUID().slice(0, 8);
+  const email = `workflow-${suffix}@example.test`;
+  const password = 'a strong Playwright testing password';
+  const organization = `Studio ${suffix}`;
+  const title = 'Publish the first milestone';
+  await page.goto('/register');
+  await page.getByLabel('Email address').fill(email);
+  await page.getByLabel('Password').fill(password);
+  await page.getByRole('button', { name: 'Create account' }).click();
+
+  await expect(page.getByRole('heading', { name: 'Verify your email' })).toBeVisible();
+  const params = new URLSearchParams({ email, subject: 'Verify your TaskFlow AI email' });
+  const mailbox = 'http://127.0.0.1:4080/?' + params;
+  await expect.poll(async () => (await request.get(mailbox)).status()).toBe(200);
+  const token = await (await request.get(mailbox)).text();
+  await page.getByLabel('Verification code').fill(token);
+  await page.getByRole('button', { name: 'Verify email' }).click();
+  await expect(page.getByRole('heading', { name: 'Email verified' })).toBeVisible();
+  await page.getByRole('link', { name: 'Sign in', exact: true }).click();
+  await page.getByLabel('Email address').fill(email);
+  await page.getByLabel('Password').fill(password);
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+
+  await page.getByLabel('Organization name').fill(organization);
+  await page.getByRole('button', { name: 'Create organization' }).click();
+  await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
+  await page.getByRole('button', { name: 'New workspace' }).click();
+  await page.getByLabel('Workspace name').fill('Design team');
+  await page.getByRole('button', { name: 'Create workspace' }).click();
+  await expect(page.getByRole('option', { name: 'Design team' })).toHaveCount(1);
+  await page.getByLabel('Workspace', { exact: true }).selectOption({ label: 'Design team' });
+  await expect(page.getByRole('heading', { name: 'Design team' })).toBeVisible();
+  await page.getByRole('link', { name: 'Projects', exact: true }).click();
+  await page.getByRole('button', { name: 'New project' }).click();
+  await page.getByLabel('Project name').fill('Product launch');
+  await page.getByRole('button', { name: 'Create project' }).click();
+
+  await expect(page.getByRole('heading', { name: 'Product launch' })).toBeVisible();
+  await page.getByRole('button', { name: 'New task', exact: true }).click();
+  await page.getByLabel('Task title').fill(title);
+  await page.getByRole('button', { name: 'Create task' }).click();
+  const todo = page.getByRole('region', { name: 'To do' });
+  const inProgress = page.getByRole('region', { name: 'In progress' });
+  const done = page.getByRole('region', { name: 'Done' });
+
+  await todo.getByRole('link', { name: title }).click();
+  await page.getByLabel('Description').fill('Review the launch checklist.');
+  await page.getByRole('button', { name: 'Save task' }).click();
+  await expect(page.getByText('Task saved.')).toBeVisible();
+  await page.getByRole('link', { name: 'Back to board' }).click();
+
+  const move = todo.getByRole('button', { name: 'Move ' + title });
+  await move.focus();
+  await move.press('Enter');
+  await expect(page.getByLabel('Destination column')).toBeFocused();
+  await page.getByLabel('Destination column').selectOption('IN_PROGRESS');
+  const confirm = page.getByRole('button', { name: 'Move task', exact: true });
+  await confirm.focus();
+  await confirm.press('Enter');
+  await expect(inProgress.getByRole('link', { name: title })).toBeVisible();
+  await expect(page.getByText(title + ' moved to In progress.')).toHaveCount(1);
+
+  await expect(inProgress.getByRole('button', { name: 'Move ' + title })).toBeEnabled();
+  await inProgress.locator('article').dragTo(done);
+  await expect(done.getByRole('link', { name: title })).toBeVisible();
+  await expect(page.getByText(title + ' moved to Done.')).toHaveCount(1);
+
+  let release!: () => void;
+  const failure = new Promise<void>((resolve) => { release = resolve; });
+  await page.route('**/tasks/*/move', async (route) => {
+    await failure;
+    await route.fulfill({ status: 500, json: { message: 'Move failed for this test' },
+      headers: { 'Access-Control-Allow-Origin': 'http://localhost:4173', 'Access-Control-Allow-Credentials': 'true' } });
+  });
+  try {
+    await done.getByRole('button', { name: 'Move ' + title }).click();
+    await page.getByLabel('Destination column').selectOption('TODO');
+    await confirm.click();
+    await expect(todo.getByRole('link', { name: title })).toBeVisible();
+  } finally { release(); }
+  await expect(page.getByRole('alert')).toContainText('Move failed for this test');
+  await expect(done.getByRole('link', { name: title })).toBeVisible();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
+  await expect(done.getByRole('link', { name: title })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  await page.getByRole('button', { name: 'Open navigation' }).click();
+  await expect(page.getByLabel('Organization', { exact: true })).toContainText(organization);
+  await page.getByRole('link', { name: 'New organization' }).click();
+  await page.getByLabel('Organization name').fill('Other ' + suffix);
+  await page.getByRole('button', { name: 'Create organization' }).click();
+  await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
+  await expect(page.getByText('No projects yet')).toBeVisible();
+  await page.getByRole('button', { name: 'Open navigation' }).click();
+  await page.getByLabel('Organization', { exact: true }).selectOption({ label: organization });
+  await expect(page.getByRole('link', { name: /Product launch/ })).toBeVisible();
+});
