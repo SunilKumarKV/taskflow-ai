@@ -1,0 +1,259 @@
+import { INestApplication } from '@nestjs/common';
+import { ConfigModule } from '@nestjs/config';
+import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import { Test } from '@nestjs/testing';
+import { OrganizationRole } from '@prisma/client';
+import { hash } from 'argon2';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { AddressInfo } from 'node:net';
+import { AuthMail } from '../src/auth/auth-mail';
+import { AuthService } from '../src/auth/auth.service';
+import { PrismaService } from '../src/prisma.service';
+import { ProjectsModule } from '../src/projects/projects.module';
+import { TestAuthMail } from './test-auth-mail';
+
+const databaseUrl = process.env.AUTH_TEST_DATABASE_URL;
+const integration = databaseUrl ? describe : describe.skip;
+const password = 'a strong project test password';
+
+type Account = { id: string; accessToken: string };
+type Item = { id: string };
+
+integration('projects and tasks HTTP lifecycle (PostgreSQL)', () => {
+  let app: INestApplication;
+  let db: PrismaService;
+  let base: string;
+  let passwordHash: string;
+  let owner: Account;
+  let admin: Account;
+  let member: Account;
+  let outsider: Account;
+  let primary: string;
+  let foreign: string;
+
+  beforeAll(async () => {
+    db = new PrismaService({ datasourceUrl: databaseUrl });
+    const module = await Test.createTestingModule({
+      imports: [
+        ConfigModule.forRoot({
+          isGlobal: true, ignoreEnvFile: true,
+          load: [() => ({ AUTH_JWT_SECRET: randomBytes(32).toString('hex') })],
+        }),
+        ProjectsModule,
+      ],
+    })
+      .overrideProvider(PrismaService).useValue(db)
+      .overrideProvider(AuthMail).useValue(new TestAuthMail())
+      .compile();
+    app = module.createNestApplication();
+    await app.listen(0, '127.0.0.1');
+    base = `http://127.0.0.1:${(app.getHttpServer().address() as AddressInfo).port}/organizations`;
+    passwordHash = await hash(password);
+    [owner, admin, member, outsider] = await Promise.all([account(), account(), account(), account()]);
+    const [org, outsideOrg] = await Promise.all([
+      db.organization.create({ data: {
+        name: 'Project test organization',
+        members: { create: [
+          { userId: owner.id, role: OrganizationRole.OWNER },
+          { userId: admin.id, role: OrganizationRole.ADMIN },
+          { userId: member.id, role: OrganizationRole.MEMBER },
+        ] },
+      } }),
+      db.organization.create({ data: {
+        name: 'Different organization',
+        members: { create: { userId: outsider.id, role: OrganizationRole.OWNER } },
+      } }),
+    ]);
+    primary = `/${org.id}/projects`;
+    foreign = `/${outsideOrg.id}/projects`;
+  }, 20_000);
+
+  afterAll(async () => { await app?.close(); });
+
+  async function account(): Promise<Account> {
+    const email = `${randomUUID()}@example.test`;
+    const { id } = await db.user.create({ data: { email, passwordHash, emailVerifiedAt: new Date() } });
+    const { accessToken } = await app.get(AuthService).login(email, password);
+    return { id, accessToken };
+  }
+
+  function request(actor: Account, path: string, method = 'GET', body?: object) {
+    return fetch(base + path, {
+      method,
+      headers: { Authorization: `Bearer ${actor.accessToken}`, 'Content-Type': 'application/json' },
+      body: body && JSON.stringify(body),
+    });
+  }
+
+  async function create(actor: Account, path: string, data: object) {
+    const response = await request(actor, path, 'POST', data);
+    expect(response.status).toBe(201);
+    return await response.json() as Item;
+  }
+
+  it('supports project, task, subtask, and label CRUD with role permissions', async () => {
+    expect((await fetch(base + primary)).status).toBe(401);
+    expect((await request(member, primary, 'POST', { name: 'Denied' })).status).toBe(403);
+    const project = await create(admin, primary, { name: ' Roadmap ', description: 'Initial scope' });
+    const path = `${primary}/${project.id}`;
+    expect(await (await request(member, path)).json()).toMatchObject({ name: 'Roadmap' });
+    expect((await request(member, path, 'PATCH', { name: 'Denied' })).status).toBe(403);
+    expect(await (await request(owner, path, 'PATCH', { name: 'Delivery', description: null })).json())
+      .toMatchObject({ name: 'Delivery', description: null });
+
+    expect((await request(member, path + '/labels', 'POST', { name: 'Denied' })).status).toBe(403);
+    const label = await create(admin, path + '/labels', { name: 'QA' });
+    const labelPath = path + `/labels/${label.id}`;
+    expect((await request(admin, path + '/labels', 'POST', { name: 'QA' })).status).toBe(409);
+    expect(await (await request(admin, labelPath, 'PATCH', { name: 'Review' })).json()).toMatchObject({ name: 'Review' });
+    expect(await (await request(member, labelPath)).json()).toMatchObject({ id: label.id, name: 'Review' });
+    expect(await (await request(member, path + '/labels?limit=1')).json()).toMatchObject({ total: 1, limit: 1 });
+
+    const task = await create(member, path + '/tasks', {
+      title: 'Review changes', deadline: '2028-03-03T12:00:00+05:30', priority: 'HIGH',
+      assigneeIds: [member.id], labelIds: [label.id],
+    });
+    const taskPath = path + `/tasks/${task.id}`;
+    expect(await (await request(member, taskPath)).json()).toMatchObject({
+      title: 'Review changes', deadline: '2028-03-03T06:30:00.000Z',
+      status: 'TODO', priority: 'HIGH', assigneeIds: [member.id], labelIds: [label.id],
+    });
+    expect(await (await request(member, taskPath, 'PATCH', {
+      status: 'IN_PROGRESS', deadline: null, assigneeIds: [admin.id],
+    })).json()).toMatchObject({ status: 'IN_PROGRESS', deadline: null, assigneeIds: [admin.id], labelIds: [label.id] });
+
+    const subtask = await create(member, path + '/tasks', { title: 'Check fixtures', parentId: task.id });
+    expect(await (await request(member, path + `/tasks?parentId=${task.id}`)).json()).toMatchObject({
+      total: 1, items: [expect.objectContaining({ id: subtask.id })],
+    });
+    expect((await request(member, taskPath, 'DELETE')).status).toBe(403);
+    expect((await request(owner, taskPath, 'DELETE')).status).toBe(409);
+    expect((await request(admin, labelPath, 'DELETE')).status).toBe(204);
+    expect(await (await request(owner, taskPath)).json()).toMatchObject({ labelIds: [] });
+    expect((await request(admin, path + `/tasks/${subtask.id}`, 'DELETE')).status).toBe(204);
+    expect((await request(admin, taskPath, 'DELETE')).status).toBe(204);
+    expect((await request(admin, taskPath)).status).toBe(404);
+
+    const parent = await create(member, path + '/tasks', { title: 'Parent in deleted project' });
+    await create(member, path + '/tasks', { title: 'Child in deleted project', parentId: parent.id });
+    expect((await request(member, path, 'DELETE')).status).toBe(403);
+    expect((await request(owner, path, 'DELETE')).status).toBe(204);
+    expect((await request(owner, path + `/tasks/${parent.id}`)).status).toBe(404);
+    expect((await request(owner, path)).status).toBe(404);
+  });
+
+  it('rejects cross-organization and cross-project relationships without partially updating a task', async () => {
+    const own = primary + '/' + (await create(owner, primary, { name: 'Own project' })).id;
+    const other = primary + '/' + (await create(owner, primary, { name: 'Sibling project' })).id;
+    const outside = foreign + '/' + (await create(outsider, foreign, { name: 'Outside project' })).id;
+    const siblingTask = await create(owner, other + '/tasks', { title: 'Sibling task' });
+    const foreignTask = await create(outsider, outside + '/tasks', { title: 'Foreign task' });
+    const siblingLabel = await create(owner, other + '/labels', { name: 'Sibling label' });
+    const foreignLabel = await create(outsider, outside + '/labels', { name: 'Foreign label' });
+    const localLabel = await create(owner, own + '/labels', { name: 'Local label' });
+    const local = await create(owner, own + '/tasks', {
+      title: 'Original title', assigneeIds: [admin.id], labelIds: [localLabel.id],
+    });
+    const localTask = own + '/tasks/' + local.id;
+
+    for (const path of [
+      outside, outside + '/tasks', outside + '/tasks/' + foreignTask.id,
+      own + '/tasks/' + siblingTask.id, own + '/tasks/' + foreignTask.id, own + '/labels/' + siblingLabel.id,
+    ]) {
+      expect((await request(owner, path)).status).toBe(404);
+    }
+    expect((await request(owner, outside + '/tasks', 'POST', { title: 'Denied' })).status).toBe(404);
+    expect((await request(owner, own + '/tasks/' + siblingTask.id, 'PATCH', { title: 'Denied' })).status).toBe(404);
+    expect((await request(owner, own + '/labels/' + foreignLabel.id, 'DELETE')).status).toBe(404);
+
+    for (const data of [
+      { parentId: siblingTask.id }, { parentId: foreignTask.id }, { labelIds: [siblingLabel.id] },
+      { labelIds: [foreignLabel.id] }, { assigneeIds: [outsider.id] }, { parentId: local.id },
+    ]) {
+      expect((await request(owner, localTask, 'PATCH', { title: 'Should roll back', ...data })).status).toBe(400);
+    }
+
+    await db.user.update({ where: { id: admin.id }, data: { emailVerifiedAt: null } });
+    try {
+      expect((await request(owner, own + '/tasks', 'POST', { title: 'Denied', assigneeIds: [admin.id] })).status).toBe(400);
+      expect((await request(admin, localTask)).status).toBe(404);
+    } finally {
+      await db.user.update({ where: { id: admin.id }, data: { emailVerifiedAt: new Date() } });
+    }
+    expect(await (await request(owner, localTask)).json()).toMatchObject({
+      title: 'Original title', parentId: null, assigneeIds: [admin.id], labelIds: [localLabel.id],
+    });
+
+    const child = await create(owner, own + '/tasks', { title: 'Child', parentId: local.id });
+    const grandchild = await create(owner, own + '/tasks', { title: 'Grandchild', parentId: child.id });
+    expect((await request(owner, localTask, 'PATCH', { parentId: grandchild.id })).status).toBe(400);
+    const competing = await create(owner, own + '/tasks', { title: 'Another root' });
+    const results = await Promise.all([
+      request(member, localTask, 'PATCH', { parentId: competing.id }),
+      request(member, own + '/tasks/' + competing.id, 'PATCH', { parentId: local.id }),
+    ]);
+    expect(results.map(({ status }) => status).sort()).toEqual([200, 400]);
+  });
+
+  it('paginates deterministically, combines filters, and validates request fields', async () => {
+    const prefix = randomUUID().slice(0, 6);
+    const first = await create(owner, primary, { name: `${prefix} First` });
+    const second = await create(owner, primary, { name: `${prefix} Second` });
+    await create(outsider, foreign, { name: `${prefix} Foreign` });
+    const projectQuery = primary + `?q=${prefix.toUpperCase()}&limit=1`;
+    const page1 = await (await request(member, projectQuery)).json() as { items: Item[]; total: number };
+    const page2 = await (await request(member, projectQuery + '&offset=1')).json() as { items: Item[]; total: number };
+    expect([page1.total, page2.total]).toEqual([2, 2]);
+    expect([page1.items[0].id, page2.items[0].id].sort()).toEqual([first.id, second.id].sort());
+    expect(await (await request(member, projectQuery + '&offset=2')).json()).toMatchObject({ items: [], total: 2 });
+    expect((await request(member, primary + '?limit=0')).status).toBe(400);
+    expect((await request(member, primary + '?offset=1e2')).status).toBe(400);
+
+    const path = primary + `/${first.id}`;
+    const tasks = path + '/tasks';
+    const label = await create(owner, path + '/labels', { name: 'Paginated label' });
+    const common = {
+      priority: 'URGENT', status: 'IN_PROGRESS', deadline: '2028-01-01T00:00:00Z',
+      labelIds: [label.id], assigneeIds: [member.id],
+    };
+    const one = await create(member, tasks, { title: 'One', ...common });
+    const two = await create(member, tasks, { title: 'Two', ...common });
+    await create(member, tasks, { title: 'Outside deadline', ...common, deadline: '2028-01-05T00:00:00Z' });
+    await create(member, tasks, { title: 'Subtask', ...common, parentId: one.id });
+    await create(member, tasks, { title: 'Default values' });
+
+    const query = tasks + '?status=IN_PROGRESS&priority=URGENT&parentId=root' +
+      `&assigneeId=${member.id}&labelId=${label.id}&dueFrom=2028-01-01T00:00:00Z&dueTo=2028-01-02T00:00:00Z&limit=1`;
+    const a = await (await request(member, query)).json() as { items: Item[]; total: number };
+    const b = await (await request(member, query + '&offset=1')).json() as { items: Item[]; total: number };
+    expect([a.total, b.total]).toEqual([2, 2]);
+    expect([a.items[0].id, b.items[0].id].sort()).toEqual([one.id, two.id].sort());
+    expect((await request(member, tasks + '?status=MAYBE')).status).toBe(400);
+    expect((await request(member, tasks + '?dueFrom=2028-02-01T00:00:00Z&dueTo=2028-01-01T00:00:00Z')).status).toBe(400);
+    for (const input of [
+      { status: null }, { title: null }, { labelIds: null }, { organizationId: randomUUID() },
+      { assigneeIds: [member.id, member.id] }, { deadline: '2028-02-30T12:00:00Z' },
+    ]) {
+      expect((await request(member, tasks + '/' + one.id, 'PATCH', input)).status).toBe(400);
+    }
+  });
+
+  it('publishes OpenAPI request, filter, response, and authorization contracts', () => {
+    const document = SwaggerModule.createDocument(app, new DocumentBuilder().addBearerAuth().build());
+    const path = document.paths['/organizations/{orgId}/projects/{projectId}/tasks'];
+    expect(path.post).toMatchObject({
+      security: [{ bearer: [] }],
+      requestBody: { content: { 'application/json': { schema: { $ref: '#/components/schemas/CreateTask' } } } },
+      responses: { '201': { content: { 'application/json': { schema: { $ref: '#/components/schemas/TaskResponse' } } } } },
+    });
+    expect(path.get?.parameters).toEqual(expect.arrayContaining([
+      expect.objectContaining({ in: 'path', name: 'orgId', required: true }),
+      expect.objectContaining({ in: 'path', name: 'projectId', required: true }),
+      expect.objectContaining({ in: 'query', name: 'priority' }),
+      expect.objectContaining({ in: 'query', name: 'limit', required: false }),
+    ]));
+    expect(document.components?.schemas?.TaskPage).toMatchObject({
+      properties: { items: { items: { $ref: '#/components/schemas/TaskResponse' } }, total: { type: 'integer' } },
+    });
+  });
+});
