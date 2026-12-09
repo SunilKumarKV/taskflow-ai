@@ -1,4 +1,4 @@
-const apiUrl = (import.meta.env.VITE_API_URL || 'http://localhost:3000').replace(/\/$/, '');
+export const apiUrl = (import.meta.env.VITE_API_URL || 'http://localhost:3000').replace(/\/$/, '');
 const csrf = { 'X-CSRF-Protection': '1' };
 
 export class ApiError extends Error {
@@ -40,6 +40,13 @@ async function refresh() {
     renewal = pending;
   }
   return renewal;
+}
+
+export async function realtimeToken(rejectedToken?: string) {
+  const generation = sessionGeneration;
+  if (!accessToken || accessToken === rejectedToken) await refresh();
+  if (!accessToken || generation !== sessionGeneration) throw new ApiError(401, 'Session ended. Sign in again.');
+  return accessToken;
 }
 
 export async function api<T>(path: string, options: RequestInit = {}) {
