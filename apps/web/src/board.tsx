@@ -95,6 +95,7 @@ function Kanban({ orgId, projectId }: { orgId: string; projectId: string }) {
       await Promise.all([
         client.invalidateQueries({ queryKey: key, exact: true }),
         client.invalidateQueries({ queryKey: orgKey(orgId, 'activity', projectId) }),
+        client.invalidateQueries({ queryKey: orgKey(orgId, 'onboarding') }),
       ]);
     },
   });
@@ -134,6 +135,11 @@ function Kanban({ orgId, projectId }: { orgId: string; projectId: string }) {
       <ErrorNotice error={move.error} />}
     <span className="sr-only" role="status">{moved}</span>
     {query.isPending && <Loading />}
+    {lanes && lanes.every(({ tasks }) => tasks.length === 0) && !creating && <section className="panel dashboard-section">
+      <h2>Start with your first task</h2>
+      <p className="muted">Use New task to add it yourself, or <Link className="text-link" to={route + '/ai'}>draft tasks with AI</Link>.
+        You can edit and approve drafts before they are added to the board.</p>
+    </section>}
     {creating && <form className="panel editor form-stack" onSubmit={(event) => {
       event.preventDefault();
       if (moveInFlight.current) return;

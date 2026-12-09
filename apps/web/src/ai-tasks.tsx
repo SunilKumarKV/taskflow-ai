@@ -72,6 +72,7 @@ function AiTasks({ orgId, projectId }: { orgId: string; projectId: string }) {
       setSavedRequestId(requestId);
       await Promise.all([
         client.invalidateQueries({ queryKey: historyKey }),
+        client.invalidateQueries({ queryKey: orgKey(orgId, 'onboarding') }),
         client.invalidateQueries({ queryKey: boardKey(orgId, projectId) }),
         client.invalidateQueries({ queryKey: orgKey(orgId, 'activity', projectId) }),
       ]);

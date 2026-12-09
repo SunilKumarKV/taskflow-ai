@@ -8,6 +8,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { AddressInfo } from 'node:net';
 import { AuthMail } from '../src/auth/auth-mail';
 import { AuthService } from '../src/auth/auth.service';
+import { Telemetry } from '../src/observability/telemetry';
 import { PrismaService } from '../src/prisma.service';
 import { ProjectsModule } from '../src/projects/projects.module';
 import { TestAuthMail } from './test-auth-mail';
@@ -240,6 +241,8 @@ integration('projects and tasks HTTP lifecycle (PostgreSQL)', () => {
   });
 
   it('moves tasks within and across columns and persists dense positions on reload', async () => {
+    const telemetry = jest.spyOn(app.get(Telemetry), 'record');
+    const organizationId = primary.split('/')[1];
     const project = await create(owner, primary, { name: 'Ordered board' });
     const path = primary + '/' + project.id;
     const first = await create(member, path + '/tasks', { title: 'First' });
@@ -249,6 +252,7 @@ integration('projects and tasks HTTP lifecycle (PostgreSQL)', () => {
 
     const board = await (await request(member, path + '/board')).json() as { version: number };
     expect(board.version).toBe(4);
+    expect(await db.organizationFirstTaskDone.findUnique({ where: { organizationId } })).toBeNull();
     const move = (task: Item, status: string, position: number, expectedVersion: number) =>
       request(member, path + '/tasks/' + task.id + '/move', 'POST', { status, position, expectedVersion });
 
@@ -291,6 +295,12 @@ integration('projects and tasks HTTP lifecycle (PostgreSQL)', () => {
 
     expect((await request(member, path + '/tasks/' + second.id, 'PATCH', { status: 'DONE' })).status).toBe(200);
     expect((await request(owner, path + '/tasks/' + first.id, 'DELETE')).status).toBe(204);
+    expect(telemetry.mock.calls).toEqual([
+      ['project_created', { organizationId }],
+      ['first_task_moved_to_done', { organizationId }],
+    ]);
+    telemetry.mockRestore();
+    expect(await db.organizationFirstTaskDone.findUnique({ where: { organizationId } })).toMatchObject({ organizationId });
     expect(await (await request(member, path + '/board')).json()).toMatchObject({
       version: 9,
       columns: [

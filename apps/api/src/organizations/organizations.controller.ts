@@ -56,6 +56,11 @@ export class OrganizationsController {
     return this.organizations.get(actor, org);
   }
 
+  @Get(':orgId/onboarding')
+  onboarding(@ActorId() actor: string, @Param('orgId') org: string) {
+    return this.organizations.onboarding(actor, org);
+  }
+
   @Patch(':orgId')
   rename(@ActorId() actor: string, @Param('orgId') org: string, @Body() body: unknown) {
     return this.organizations.rename(actor, org, nameFrom(body));

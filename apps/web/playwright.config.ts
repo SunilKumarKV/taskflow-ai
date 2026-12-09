@@ -49,7 +49,7 @@ export default defineConfig({
     {
       command: 'npm run dev -- --host localhost --port 4173 --strictPort',
       url: frontend,
-      env: { VITE_API_URL: api },
+      env: { VITE_API_URL: api, VITE_SUPPORT_EMAIL: 'pilot@example.test' },
     },
   ],
 });

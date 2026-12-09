@@ -6,6 +6,7 @@ import { OrganizationRole, Prisma } from '@prisma/client';
 import { EntitlementsService } from '../billing/entitlements.service';
 import { AuthMail } from '../auth/auth-mail';
 import { digest, newToken } from '../auth/auth.service';
+import { Telemetry } from '../observability/telemetry';
 import { PrismaService } from '../prisma.service';
 import { OrganizationScope, verified } from './organization-scope';
 
@@ -32,6 +33,7 @@ export class OrganizationsService {
     private readonly mail: AuthMail,
     private readonly scope: OrganizationScope,
     private readonly entitlements: EntitlementsService,
+    private readonly telemetry: Telemetry,
   ) {}
 
   async create(userId: string, name: string) {
@@ -54,6 +56,33 @@ export class OrganizationsService {
       organization: membership.organization, role: membership.role,
       workspaces: await tx.workspace.findMany({ where: { organizationId }, orderBy: { id: 'asc' } }),
     }));
+  }
+
+  onboarding(userId: string, organizationId: string) {
+    return this.scope.read(userId, organizationId, async (tx) => {
+      const owner = { organizationId, role: OWNER };
+      const manager = { organizationId, role: ADMIN };
+      const [project, task, members, invite] = await Promise.all([
+        tx.project.findFirst({
+          where: { organizationId }, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }], select: { id: true },
+        }),
+        tx.task.findFirst({ where: { organizationId }, select: { id: true } }),
+        tx.organizationMember.findMany({
+          where: { organizationId, user: verified }, take: 2, select: { userId: true },
+        }),
+        tx.organizationInvitation.findFirst({
+          where: {
+            organizationId, expiresAt: { gt: new Date() },
+            OR: [
+              { issuedBy: { ...verified, memberships: { some: owner } } },
+              { role: MEMBER, issuedBy: { ...verified, memberships: { some: manager } } },
+            ],
+          },
+          select: { id: true },
+        }),
+      ]);
+      return { projectId: project?.id ?? null, hasTask: Boolean(task), hasTeammateInvitation: Boolean(invite) || members.length > 1 };
+    });
   }
 
   rename(userId: string, organizationId: string, name: string) {
@@ -245,9 +274,9 @@ export class OrganizationsService {
     });
   }
 
-  acceptInvitation(userId: string, token: string) {
+  async acceptInvitation(userId: string, token: string) {
     const tokenDigest = digest(token);
-    return this.db.$transaction(async (tx) => {
+    const { membership, joined } = await this.db.$transaction(async (tx) => {
       const user = await this.verifiedUser(tx, userId);
       const candidate = await tx.organizationInvitation.findUnique({
         where: { digest: tokenDigest, email: user.email, expiresAt: { gt: new Date() } },
@@ -270,10 +299,14 @@ export class OrganizationsService {
         where: { digest: tokenDigest, organizationId, email: user.email, expiresAt: { gt: new Date() } },
       });
       if (!used.count) throw new NotFoundException('Invitation not found');
-      return existing ?? tx.organizationMember.create({
+      if (existing) return { membership: existing, joined: false };
+      const membership = await tx.organizationMember.create({
         data: { organizationId, userId, role: invitation.role }, select: { organizationId: true, role: true },
       });
+      return { membership, joined: true };
     }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
+    if (joined) this.telemetry.record('invitation_accepted', { organizationId: membership.organizationId });
+    return membership;
   }
 
   private async verifiedUser(tx: Prisma.TransactionClient, userId: string) {
