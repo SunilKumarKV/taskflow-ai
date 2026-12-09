@@ -16,7 +16,7 @@ From the repository root, copy the environment template and fill in its auth set
 cp .env.example .env
 npm ci
 npm run db:up
-npx prisma migrate deploy --schema apps/api/prisma/schema.prisma
+npm run db:migrate
 npm run dev
 ```
 
@@ -241,5 +241,9 @@ The Playwright workflow uses the real frontend, NestJS API, PostgreSQL, and a lo
 
 ```sh
 npx playwright install chromium
-E2E_DATABASE_URL=<connection-url> npm run test:e2e --workspace @taskflow/web
+E2E_DATABASE_URL=<connection-url> E2E_REDIS_URL=<redis-url> npm run test:e2e --workspace @taskflow/web
 ```
+
+## Release
+
+See the [release runbook](docs/release.md) for hosting configuration, migration ordering, staging smoke checks, and recovery.

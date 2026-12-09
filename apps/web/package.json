@@ -6,7 +6,7 @@
     "build": "tsc -b && vite build",
     "typecheck": "tsc -b --pretty false",
     "lint": "eslint src --max-warnings=0",
-    "test:e2e": "playwright test"
+    "test:e2e": "npm run build --workspace @taskflow/api && playwright test"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.90.21",

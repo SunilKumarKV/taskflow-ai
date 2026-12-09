@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 
-test('register, verify, create a task, and move it on the board', async ({ page, request, browser }) => {
+test('release smoke: auth, invitations, tenant isolation, board persistence and queued AI approval', async ({ page, request, browser }) => {
   const suffix = randomUUID().slice(0, 8);
   const email = `workflow-${suffix}@example.test`;
   const teammate = `teammate-${suffix}@example.test`;
@@ -53,7 +53,9 @@ test('register, verify, create a task, and move it on the board', async ({ page,
   await recipient.goto(new URL('/sign-in', orgUrl).href);
   await recipient.getByLabel('Email address').fill(teammate);
   await recipient.getByLabel('Password').fill(password);
+  const recipientLogin = recipient.waitForResponse((response) => response.url() === rest + '/auth/login');
   await recipient.getByRole('button', { name: 'Sign in', exact: true }).click();
+  const { accessToken: recipientToken } = await (await recipientLogin).json();
   await recipient.getByRole('link', { name: 'Accept invitation' }).click();
   await recipient.getByLabel('Invitation code').fill(invitation);
   await recipient.getByRole('button', { name: 'Accept invitation' }).click();
@@ -96,7 +98,6 @@ test('register, verify, create a task, and move it on the board', async ({ page,
   await expect(recipient.getByText('Read', { exact: true })).toBeVisible();
   await recipient.getByRole('link', { name: title, exact: true }).click();
   await expect(recipient.getByText('The launch checklist is ready for review.', { exact: true })).toBeVisible();
-  await recipient.close();
   await page.getByRole('link', { name: 'Back to board' }).click();
 
   await page.getByRole('link', { name: 'Project activity' }).click();
@@ -147,6 +148,25 @@ test('register, verify, create a task, and move it on the board', async ({ page,
   await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
   await expect(page.getByText('No projects yet')).toBeVisible();
   await page.getByRole('button', { name: 'Open navigation' }).click();
+  await page.getByRole('link', { name: 'Projects', exact: true }).click();
+  await page.getByRole('button', { name: 'New project' }).click();
+  await page.getByLabel('Project name').fill('Private roadmap');
+  await page.getByRole('button', { name: 'Create project' }).click();
+  await expect(page.getByRole('heading', { name: 'Private roadmap' })).toBeVisible();
+  const privateProjectUrl = page.url();
+  const privateApiPath = new URL(privateProjectUrl).pathname.replace('/org/', '/organizations/');
+  const impostor = { Authorization: `Bearer ${recipientToken}` };
+  expect((await request.get(rest + privateApiPath + '/board', { headers: impostor })).status()).toBe(404);
+  expect((await request.post(rest + privateApiPath + '/tasks', {
+    headers: impostor, data: { title: 'Unauthorized task' },
+  })).status()).toBe(404);
+  const deniedOrganization = recipient.waitForResponse((response) =>
+    response.url() === rest + privateApiPath.split('/projects/')[0] && response.status() === 404);
+  await recipient.goto(privateProjectUrl);
+  await deniedOrganization;
+  await expect(recipient.getByRole('heading', { name: 'Private roadmap' })).toHaveCount(0);
+  await recipient.close();
+  await page.getByRole('button', { name: 'Open navigation' }).click();
   await page.getByLabel('Organization', { exact: true }).selectOption({ label: organization });
   await expect(page.getByRole('link', { name: /Product launch/ })).toBeVisible();
 
@@ -156,32 +176,13 @@ test('register, verify, create a task, and move it on the board', async ({ page,
   await page.getByRole('link', { name: 'Project insights' }).click();
   await expect(page.getByRole('heading', { name: 'Current progress' })).toBeVisible();
 
-  let bearer = '';
-  const jobId = randomUUID();
-  let polls = 0;
-  let facts: object;
-  const cors = { 'Access-Control-Allow-Origin': 'http://localhost:4173', 'Access-Control-Allow-Credentials': 'true' };
-  await page.route('**/ai/insights', async (route) => {
-    if (route.request().method() !== 'POST') return route.continue();
-    bearer = route.request().headers().authorization;
-    facts = await (await route.fetch({ method: 'GET' })).json();
-    await route.fulfill({ status: 202, headers: cors, json: { jobId, state: 'queued' } });
-  });
-  await page.route('**/ai/jobs/' + jobId, async (route) => {
-    const state = ['queued', 'running', 'completed'][Math.min(polls++, 2)];
-    await route.fulfill({
-      status: 200, headers: cors,
-      json: state === 'completed' ? {
-        jobId, state, result: {
-          ...facts, report: { summary: 'Launch tasks are complete.', progress: 'The checklist has been reviewed.',
-            suggestedPriorities: [], potentialDelays: [] },
-          taskReferences: [],
-        },
-      } : { jobId, state },
-    });
-  });
+  const reportResponse = page.waitForResponse((response) =>
+    response.url().endsWith('/ai/insights') && response.request().method() === 'POST');
   await page.getByRole('button', { name: 'Generate report' }).click();
-  await expect(page.getByText('Report queued…', { exact: true })).toBeVisible();
+  const reportSubmission = await reportResponse;
+  expect(reportSubmission.status()).toBe(202);
+  expect(await reportSubmission.json()).toMatchObject({ state: 'queued', jobId: expect.any(String) });
+  const bearer = (await reportSubmission.request().allHeaders()).authorization;
   await expect(page.getByText('Generating a report…', { exact: true })).toBeVisible();
   await expect(page.getByText('Launch tasks are complete.', { exact: true })).toBeVisible();
   expect((await request.patch(taskApi, {
@@ -189,4 +190,23 @@ test('register, verify, create a task, and move it on the board', async ({ page,
   })).status()).toBe(200);
   await expect(page.getByText(/Project data changed since this report/)).toBeVisible();
 
+  await page.getByRole('link', { name: 'Back to board' }).click();
+  await page.getByRole('link', { name: 'Generate tasks' }).click();
+  await page.getByLabel('Project description').fill('Prepare and review a launch plan.');
+  const draftResponse = page.waitForResponse((response) =>
+    response.url().endsWith('/ai/task-drafts') && response.request().method() === 'POST');
+  await page.getByRole('button', { name: 'Generate drafts' }).click();
+  const draftSubmission = await draftResponse;
+  expect(draftSubmission.status()).toBe(202);
+  const { jobId } = await draftSubmission.json();
+  expect(jobId).toMatch(/^[0-9a-f-]{36}$/i);
+  await expect(page.getByRole('heading', { name: 'Review drafts' })).toBeVisible();
+  await page.getByRole('group', { name: 'Draft 1' }).getByLabel('Task title').fill('Approve the release checklist');
+  await page.getByRole('group', { name: 'Draft 2' }).getByLabel('Save this draft').uncheck();
+  await page.getByRole('button', { name: 'Save selected tasks' }).click();
+  await expect(page.getByText(/1 saved to To do/)).toBeVisible();
+  await page.getByRole('link', { name: 'Open board' }).click();
+  await page.reload();
+  await expect(todo.getByRole('link', { name: 'Approve the release checklist' })).toBeVisible();
+  await expect(todo.getByRole('link', { name: 'Schedule a review' })).toHaveCount(0);
 });
