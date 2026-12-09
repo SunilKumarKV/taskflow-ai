@@ -60,6 +60,11 @@ enum OrganizationRole {
   MEMBER
 }
 
+enum OrganizationPlan {
+  FREE
+  PRO
+}
+
 model Organization {
   id             String                   @id @default(uuid())
   name           String
@@ -69,6 +74,9 @@ model Organization {
   projects       Project[]
   activity       ProjectActivity[]
   aiTaskRequests AiTaskRequest[]
+  plan           OrganizationPlan         @default(FREE)
+  planChangedAt  DateTime?                @db.Timestamptz(3)
+  billingEvents  BillingPlanEvent[]
 }
 
 model OrganizationMember {
@@ -352,4 +360,16 @@ model TaskCompletion {
 
   @@index([organizationId, completedAt, projectId, taskId])
   @@index([organizationId, projectId, completedAt, taskId])
+}
+
+model BillingPlanEvent {
+  provider       String
+  eventId        String
+  organizationId String
+  plan           OrganizationPlan
+  occurredAt     DateTime         @db.Timestamptz(3)
+  organization   Organization     @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+
+  @@id([provider, eventId])
+  @@index([organizationId])
 }

@@ -23,7 +23,7 @@ Set private values in the hosting dashboards or secret manager. Keep the API and
 | `AUTH_JWT_SECRET` | Render runtime group | Blueprint generates a secret. Preserve it across routine releases |
 | `AUTH_SMTP_URL`, `AUTH_MAIL_FROM` | Render API | Environment-specific mail transport and verified sender |
 | `GEMINI_API_KEY` | Render runtime group, manually | Server-only Gemini credential. The API checks availability and the worker calls Gemini |
-| `GEMINI_MODEL`, `AI_DAILY_LIMIT`, `AI_TIMEOUT_MS` | Render runtime group, optional | Override the default model and the default quota of 20 requests per organization per day and timeout of 15,000 ms |
+| `GEMINI_MODEL`, `AI_DAILY_LIMIT`, `AI_TIMEOUT_MS` | Render runtime group, optional | Override the model or 15,000 ms timeout, or cap the per-organization daily AI allowance below its plan limit |
 | `AI_QUEUE_PREFIX` | Render runtime group | Same prefix on both processes. Use a distinct prefix for staging |
 | `SENTRY_DSN` | Render runtime group, optional | Backend operational errors. Use separate staging and production projects |
 

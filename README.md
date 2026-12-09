@@ -184,7 +184,7 @@ From a project board, open **Generate tasks**. Enter or edit the project descrip
 
 Set `GEMINI_API_KEY` on the API server to enable generation. `GEMINI_MODEL` selects a model that supports structured JSON output. The default is `gemini-3.8-flash`. Format details are in [Google's structured-output documentation](https://ai.google.dev/gemini-api/docs/structured-output).
 
-`AI_DAILY_LIMIT` defaults to 20 attempts per organization and resets at midnight UTC. Pending requests, timeouts, and provider failures count once the call is reserved. The API reserves quota in PostgreSQL before contacting Gemini. `AI_TIMEOUT_MS` defaults to 15,000. Approving a preview does not call the provider.
+AI requests use the organization’s plan allowance. The API reserves quota in PostgreSQL before queueing work. `AI_TIMEOUT_MS` defaults to 15,000. Approving a preview does not call the provider.
 
 All routes are relative to `/organizations/:orgId/projects/:projectId/ai/task-drafts` and require verified membership.
 
@@ -232,6 +232,21 @@ Supply both `from` and `to` as `YYYY-MM-DD`, or omit them for the most recent 30
 | Project progress | Current Done tasks divided by all current tasks in the project, rounded to the nearest whole percent. Empty projects show “No tasks.” |
 
 Workload and project progress are current snapshots, so the date filter applies to completions and overdue deadlines only. All metrics include subtasks. Completion history begins when the analytics migration is applied. Preexisting Done tasks count toward current progress, but their historical completion dates are unknown.
+
+## Organization plans and usage
+
+| Plan | Projects | Active members | AI requests per UTC day |
+| --- | ---: | ---: | ---: |
+| Free | 5 | 10 | 20 |
+| Pro | 50 | 50 | 200 |
+
+The subscription entitlements migration assigns Free to existing and new organizations. It keeps every project, membership, and AI usage record. Apply it with `npm run db:migrate` before starting the updated API and worker.
+
+Owners and admins can view **Plan & Usage** in organization settings or call `GET /organizations/:orgId/plan-usage`. Project and seat usage count existing projects and accepted organization memberships, including owners. Pending invitations use no seats. Deleting a project or removing a member frees capacity immediately. An invitation blocked by the seat limit can still be accepted before expiry after a seat is freed.
+
+The AI allowance resets at midnight UTC. Pending, successful, and failed jobs each use one request when reserved. Worker retries and duplicate deliveries reuse the same reservation. An explicitly configured `AI_DAILY_LIMIT` caps every plan at the lower of its allowance and the configured value. On a downgrade, existing data and accepted jobs remain available. Additional writes that would consume an over-limit resource are blocked until capacity is available.
+
+The integration tests use a test billing adapter that sends normalized plan changes to `BillingPlanEventsService`. A future payment adapter should verify webhook signatures, resolve the provider account to its mapped organization, then pass the provider name, event ID, organization ID, normalized plan, and effective timestamp to that service. The service stores the event and updates the plan in one transaction. Identical deliveries are idempotent, reused IDs with different data are rejected, and events at or before the last applied timestamp are recorded without changing the plan. There is no public plan-change endpoint.
 
 ## Verification
 

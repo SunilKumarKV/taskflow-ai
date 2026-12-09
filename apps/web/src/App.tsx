@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowRight, Bell, Building2, ChartNoAxesColumnIncreasing, FolderKanban, LayoutDashboard, LogOut, Mail, Menu, Plus, X } from 'lucide-react';
+import { ArrowRight, Bell, Building2, ChartNoAxesColumnIncreasing, FolderKanban, LayoutDashboard, LogOut, Mail, Menu, Plus, Settings, X } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
 import {
   Link, Navigate, NavLink, Outlet, Route, Routes, useLocation, useMatch, useNavigate, useOutletContext, useParams,
@@ -8,6 +8,7 @@ import { type Account, api, type Membership, type Named, type Organization, orgK
 import { AuthScreen } from './auth';
 import { AnalyticsPage } from './analytics';
 import { AiTasksPage } from './ai-tasks';
+import { PlanUsagePage } from './plan-usage';
 import { ProjectInsightsPage } from './project-insights';
 import { useSession, useSignOut } from './session';
 import { useRealtime } from './realtime';
@@ -62,7 +63,10 @@ function Shell({ account }: { account: Account }) {
           <NavLink to={prefix + '/projects'}><FolderKanban size={18} /> Projects</NavLink>
           <NavLink to={prefix + '/analytics'}><ChartNoAxesColumnIncreasing size={18} /> Analytics</NavLink>
           <NavLink to={prefix + '/notifications'}><Bell size={18} /> Notifications</NavLink>
-          {active.role !== 'MEMBER' && <NavLink to={prefix + '/invitations'}><Mail size={18} /> Invitations</NavLink>}
+          {active.role !== 'MEMBER' && <>
+            <NavLink to={prefix + '/invitations'}><Mail size={18} /> Invitations</NavLink>
+            <NavLink to={prefix + '/settings'}><Settings size={18} /> Settings</NavLink>
+          </>}
         </>}
         <NavLink to="/organizations/new"><Plus size={18} /> New organization</NavLink>
         <NavLink to="/invitations/accept"><Mail size={18} /> Accept invitation</NavLink>
@@ -149,6 +153,7 @@ export default function App() {
         <Route index element={<Dashboard />} />
         <Route path="projects" element={<Projects />} />
         <Route path="analytics" element={<AnalyticsPage />} />
+        <Route path="settings" element={<PlanUsagePage />} />
         <Route path="projects/:projectId" element={<BoardPage />} />
         <Route path="projects/:projectId/ai" element={<AiTasksPage />} />
         <Route path="projects/:projectId/insights" element={<ProjectInsightsPage />} />

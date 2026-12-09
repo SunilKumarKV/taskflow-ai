@@ -1,5 +1,6 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { ActivityAction, AiRequestKind, AiTaskStatus, Prisma, TaskStatus } from '@prisma/client';
+import { EntitlementsService } from '../billing/entitlements.service';
 import { OrganizationScope, verified } from '../organizations/organization-scope';
 import {
   CreateProject, CreateTask, LabelPath, MoveTask, PageQuery, ProjectPath, ProjectQuery, TaskPath, TaskQuery,
@@ -55,10 +56,11 @@ function taskData(input: UpdateTask) {
 
 @Injectable()
 export class ProjectsService {
-  constructor(private readonly scope: OrganizationScope) {}
+  constructor(private readonly scope: OrganizationScope, private readonly entitlements: EntitlementsService) {}
 
   createProject(actor: string, organizationId: string, input: CreateProject) {
-    return this.scope.manage(actor, organizationId, async (tx) => {
+    return this.scope.manage(actor, organizationId, async (tx, membership) => {
+      await this.entitlements.assertAvailable(tx, membership.organization, 'projects');
       const project = await tx.project.create({ data: { organizationId, name: input.name, description: input.description } });
       await recordActivity(tx, { organizationId, projectId: project.id }, actor,
         ActivityAction.PROJECT_CREATED, project.id, project.name);

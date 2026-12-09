@@ -1,8 +1,9 @@
 import {
-  HttpException, HttpStatus, Injectable, NotFoundException, ServiceUnavailableException,
+  Injectable, NotFoundException, ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { AiRequestKind, AiTaskStatus, Prisma } from '@prisma/client';
+import { EntitlementsService } from '../../billing/entitlements.service';
 import { OrganizationScope } from '../../organizations/organization-scope';
 import { Telemetry } from '../../observability/telemetry';
 import type { ProjectPath } from '../project.dto';
@@ -47,37 +48,30 @@ export async function requireAiProject(tx: Prisma.TransactionClient, path: Proje
 
 @Injectable()
 export class AiRequestsService {
-  private readonly dailyLimit: number;
   private readonly timeoutMs: number;
 
   constructor(
     config: ConfigService, private readonly provider: AiProvider,
     private readonly scope: OrganizationScope, private readonly telemetry: Telemetry,
+    private readonly entitlements: EntitlementsService,
   ) {
-    this.dailyLimit = limitSetting(config, 'AI_DAILY_LIMIT', 20, 1000);
     this.timeoutMs = limitSetting(config, 'AI_TIMEOUT_MS', 15000, 60000);
   }
 
   // The durable request doubles as a queue outbox. Only the API reserves quota.
   async enqueue(actorId: string, path: ProjectPath, kind: AiRequestKind, correlationId: string, jobInput?: string) {
-    const job = await this.scope.write(actorId, path.orgId, async (tx) => {
+    const job = await this.scope.write(actorId, path.orgId, async (tx, membership) => {
       await requireAiProject(tx, path);
       if (kind === AiRequestKind.PROJECT_INSIGHTS && !await tx.task.count({
         where: { organizationId: path.orgId, projectId: path.projectId },
       })) return null;
       if (!this.provider.isConfigured()) throw new ServiceUnavailableException('AI generation is unavailable');
       const now = new Date();
-      const today = new Date(now);
-      today.setUTCHours(0, 0, 0, 0);
-      const used = await tx.aiTaskRequest.count({ where: { organizationId: path.orgId, createdAt: { gte: today } } });
-      if (used >= this.dailyLimit) {
-        const resetsAt = new Date(today.getTime() + 86400000).toISOString();
-        throw new HttpException({ message: 'Daily AI generation limit reached', resetsAt }, HttpStatus.TOO_MANY_REQUESTS);
-      }
+      await this.entitlements.assertAvailable(tx, membership.organization, 'aiRequests', now);
       return tx.aiTaskRequest.create({
         data: {
           actorId, organizationId: path.orgId, projectId: path.projectId, kind, correlationId, jobInput,
-          availableAt: now, jobExpiresAt: new Date(now.getTime() + jobLifetimeMs),
+          createdAt: now, availableAt: now, jobExpiresAt: new Date(now.getTime() + jobLifetimeMs),
         },
         select: { id: true },
       });

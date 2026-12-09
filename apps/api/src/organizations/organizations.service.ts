@@ -3,6 +3,7 @@ import {
   InternalServerErrorException, Logger, NotFoundException,
 } from '@nestjs/common';
 import { OrganizationRole, Prisma } from '@prisma/client';
+import { EntitlementsService } from '../billing/entitlements.service';
 import { AuthMail } from '../auth/auth-mail';
 import { digest, newToken } from '../auth/auth.service';
 import { PrismaService } from '../prisma.service';
@@ -30,6 +31,7 @@ export class OrganizationsService {
     private readonly db: PrismaService,
     private readonly mail: AuthMail,
     private readonly scope: OrganizationScope,
+    private readonly entitlements: EntitlementsService,
   ) {}
 
   async create(userId: string, name: string) {
@@ -260,14 +262,16 @@ export class OrganizationsService {
       const issuer = await this.scope.membership(tx, invitation.issuedById, organizationId);
       if (!canManage(issuer.role, invitation.role)) throw new NotFoundException('Invitation not found');
 
+      const where = { organizationId_userId: { organizationId, userId } };
+      const existing = await tx.organizationMember.findUnique({ where, select: { organizationId: true, role: true } });
+      if (!existing) await this.entitlements.assertAvailable(tx, issuer.organization, 'activeMembers');
+
       const used = await tx.organizationInvitation.deleteMany({
         where: { digest: tokenDigest, organizationId, email: user.email, expiresAt: { gt: new Date() } },
       });
       if (!used.count) throw new NotFoundException('Invitation not found');
-      const where = { organizationId_userId: { organizationId, userId } };
-      return tx.organizationMember.upsert({
-        where, create: { organizationId, userId, role: invitation.role }, update: {},
-        select: { organizationId: true, role: true },
+      return existing ?? tx.organizationMember.create({
+        data: { organizationId, userId, role: invitation.role }, select: { organizationId: true, role: true },
       });
     }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
   }
