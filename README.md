@@ -144,6 +144,14 @@ Omitted PATCH fields retain their values. A supplied assignee or label array rep
 
 List responses contain `items`, `total`, `limit`, and `offset`. The default page size is 25 and the maximum is 100. Projects and tasks sort by newest first with an ID tie-breaker. Projects accept a case-insensitive name filter `q`. Task filters include `status`, `priority`, `assigneeId`, `labelId`, `parentId` (use `root` for top-level tasks), and inclusive deadline bounds `dueFrom` and `dueTo`. Task filters combine with AND.
 
+### Board and task moves
+
+`GET /organizations/:orgId/projects/:projectId/board` returns the project ID, board `version`, and the `TODO`, `IN_PROGRESS`, and `DONE` columns, including empty columns. Each column includes its tasks and subtasks in stored position order. Verified organization members can read and move tasks within that project.
+
+Send `POST /organizations/:orgId/projects/:projectId/tasks/:taskId/move` with `{ "status": "IN_PROGRESS", "position": 0, "expectedVersion": 12 }`. Position is the zero-based index in the destination after removing the moving task from its source column. Use the destination size at that point to append. The response contains the moved `task` and the new board `version`. Reload the board to read the other cards' updated positions.
+
+Moves use the existing organization write lock and compare the supplied version to the current project board version. The first move with a matching version commits the task, adjacent positions, and incremented version in one transaction. A competing move with the old version receives HTTP 409 and makes no changes. Reload the board and recompute the destination before retrying. Task creation and status changes through the task API append to the destination column and also increment the board version. Deletion closes the gap and increments the version. Edits that leave the column and order unchanged through the task PATCH endpoint do not increment the version.
+
 ## Verification
 
 ```sh

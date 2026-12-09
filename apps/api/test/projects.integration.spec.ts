@@ -238,6 +238,102 @@ integration('projects and tasks HTTP lifecycle (PostgreSQL)', () => {
     }
   });
 
+  it('moves tasks within and across columns and persists dense positions on reload', async () => {
+    const project = await create(owner, primary, { name: 'Ordered board' });
+    const path = primary + '/' + project.id;
+    const first = await create(member, path + '/tasks', { title: 'First' });
+    const second = await create(member, path + '/tasks', { title: 'Second' });
+    const third = await create(member, path + '/tasks', { title: 'Third' });
+    const done = await create(member, path + '/tasks', { title: 'Done', status: 'DONE' });
+
+    const board = await (await request(member, path + '/board')).json() as { version: number };
+    expect(board.version).toBe(4);
+    const move = (task: Item, status: string, position: number, expectedVersion: number) =>
+      request(member, path + '/tasks/' + task.id + '/move', 'POST', { status, position, expectedVersion });
+
+    expect(await (await move(third, 'TODO', 0, board.version)).json()).toMatchObject({
+      version: 5, task: { id: third.id, status: 'TODO', position: 0 },
+    });
+    expect(await (await move(third, 'TODO', 2, 5)).json()).toMatchObject({
+      version: 6, task: { id: third.id, status: 'TODO', position: 2 },
+    });
+    expect(await (await move(first, 'DONE', 0, 6)).json()).toMatchObject({
+      version: 7, task: { id: first.id, status: 'DONE', position: 0 },
+    });
+
+    const reloaded = await (await request(member, path + '/board')).json();
+    expect(reloaded).toMatchObject({
+      version: 7,
+      columns: [
+        { status: 'TODO', tasks: [{ id: second.id, position: 0 }, { id: third.id, position: 1 }] },
+        { status: 'IN_PROGRESS', tasks: [] },
+        { status: 'DONE', tasks: [{ id: first.id, position: 0 }, { id: done.id, position: 1 }] },
+      ],
+    });
+
+    const separateConnection = new PrismaService({ datasourceUrl: databaseUrl });
+    try {
+      const persisted = await separateConnection.task.findMany({
+        where: { projectId: project.id },
+        orderBy: [{ status: 'asc' }, { position: 'asc' }],
+        select: { id: true, status: true, position: true },
+      });
+      expect(persisted).toEqual([
+        { id: second.id, status: 'TODO', position: 0 },
+        { id: third.id, status: 'TODO', position: 1 },
+        { id: first.id, status: 'DONE', position: 0 },
+        { id: done.id, status: 'DONE', position: 1 },
+      ]);
+    } finally {
+      await separateConnection.$disconnect();
+    }
+
+    expect((await request(member, path + '/tasks/' + second.id, 'PATCH', { status: 'DONE' })).status).toBe(200);
+    expect((await request(owner, path + '/tasks/' + first.id, 'DELETE')).status).toBe(204);
+    expect(await (await request(member, path + '/board')).json()).toMatchObject({
+      version: 9,
+      columns: [
+        { status: 'TODO', tasks: [{ id: third.id, position: 0 }] },
+        { status: 'IN_PROGRESS', tasks: [] },
+        { status: 'DONE', tasks: [{ id: done.id, position: 0 }, { id: second.id, position: 1 }] },
+      ],
+    });
+  });
+
+  it('rejects stale, invalid, and out-of-scope moves without changing the board', async () => {
+    const path = primary + '/' + (await create(owner, primary, { name: 'Concurrent board' })).id;
+    const other = primary + '/' + (await create(owner, primary, { name: 'Other board' })).id;
+    const first = await create(member, path + '/tasks', { title: 'First' });
+    const second = await create(member, path + '/tasks', { title: 'Second' });
+    const movePath = (task: Item) => path + '/tasks/' + task.id + '/move';
+    const expected = { status: 'IN_PROGRESS', position: 0, expectedVersion: 2 };
+
+    expect((await request(outsider, path + '/board')).status).toBe(404);
+    expect((await request(outsider, movePath(first), 'POST', expected)).status).toBe(404);
+    expect((await request(owner, other + '/tasks/' + first.id + '/move', 'POST', expected)).status).toBe(404);
+    expect((await request(member, movePath(first), 'POST', { ...expected, status: 'UNKNOWN' })).status).toBe(400);
+    expect((await request(member, movePath(first), 'POST', { ...expected, position: 1 })).status).toBe(400);
+    expect(await (await request(member, path + '/board')).json()).toMatchObject({ version: 2 });
+
+    const responses = await Promise.all([
+      request(member, movePath(first), 'POST', expected),
+      request(admin, movePath(second), 'POST', expected),
+    ]);
+    expect(responses.map((response) => response.status).sort()).toEqual([200, 409]);
+    const winner = responses[0].ok ? first : second;
+    const loser = responses[0].ok ? second : first;
+    expect(await (await request(member, path + '/board')).json()).toMatchObject({
+      version: 3,
+      columns: [
+        { status: 'TODO', tasks: [{ id: loser.id, position: 0 }] },
+        { status: 'IN_PROGRESS', tasks: [{ id: winner.id, position: 0 }] },
+        { status: 'DONE', tasks: [] },
+      ],
+    });
+    expect((await request(member, movePath(loser), 'POST', { ...expected, expectedVersion: 3, position: 1 })).status)
+      .toBe(200);
+  });
+
   it('publishes OpenAPI request, filter, response, and authorization contracts', () => {
     const document = SwaggerModule.createDocument(app, new DocumentBuilder().addBearerAuth().build());
     const path = document.paths['/organizations/{orgId}/projects/{projectId}/tasks'];

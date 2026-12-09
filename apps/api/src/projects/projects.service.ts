@@ -1,8 +1,8 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { Prisma, TaskStatus } from '@prisma/client';
 import { OrganizationScope, verified } from '../organizations/organization-scope';
 import {
-  CreateProject, CreateTask, LabelPath, PageQuery, ProjectPath, ProjectQuery, TaskPath, TaskQuery,
+  CreateProject, CreateTask, LabelPath, MoveTask, PageQuery, ProjectPath, ProjectQuery, TaskPath, TaskQuery,
   UpdateProject, UpdateTask,
 } from './project.dto';
 
@@ -18,6 +18,7 @@ const taskLinks = {
 } satisfies Prisma.TaskInclude;
 
 type ProjectScope = { organizationId: string; projectId: string };
+type TaskPosition = { id: string; status: TaskStatus; position: number };
 type TaskRecord = Prisma.TaskGetPayload<{ include: typeof taskLinks }>;
 
 function projectScope(path: ProjectPath): ProjectScope {
@@ -92,6 +93,56 @@ export class ProjectsService {
     });
   }
 
+  getBoard(actor: string, path: ProjectPath) {
+    return this.scope.read(actor, path.orgId, async (tx) => {
+      const scope = projectScope(path);
+      const project = await this.project(tx, scope);
+      const records = await tx.task.findMany({
+        where: scope, include: taskLinks, orderBy: [{ status: 'asc' }, { position: 'asc' }],
+      });
+      const tasksByStatus: Record<TaskStatus, ReturnType<typeof taskResponse>[]> = {
+        TODO: [], IN_PROGRESS: [], DONE: [],
+      };
+      for (const record of records) {
+        tasksByStatus[record.status].push(taskResponse(record));
+      }
+      return {
+        projectId: path.projectId,
+        version: project.boardVersion,
+        columns: Object.values(TaskStatus).map((status) => ({ status, tasks: tasksByStatus[status] })),
+      };
+    });
+  }
+
+  moveTask(actor: string, path: TaskPath, input: MoveTask) {
+    return this.scope.write(actor, path.orgId, async (tx) => {
+      const scope = projectScope(path);
+      const project = await this.project(tx, scope);
+      const current = await this.taskPosition(tx, path);
+      if (project.boardVersion !== input.expectedVersion) {
+        throw new ConflictException('Board changed. Reload it before retrying the move.');
+      }
+      if (!Object.values(TaskStatus).includes(input.status) ||
+        !Number.isInteger(input.position) || input.position < 0) {
+        throw new BadRequestException('Invalid destination status or position');
+      }
+      const destinationSize = await tx.task.count({
+        where: { ...scope, status: input.status, id: { not: current.id } },
+      });
+      if (input.position > destinationSize) {
+        throw new BadRequestException('Position is outside the destination column');
+      }
+
+      await this.shiftTasks(tx, scope, current, input.status, input.position);
+      const task = await tx.task.update({
+        where: taskKey(path), include: taskLinks,
+        data: { status: input.status, position: input.position },
+      });
+      const version = await this.advanceBoard(tx, scope);
+      return { task: taskResponse(task), version };
+    });
+  }
+
   createTask(actor: string, path: ProjectPath, input: CreateTask) {
     return this.scope.write(actor, path.orgId, async (tx) => {
       const scope = projectScope(path);
@@ -99,10 +150,13 @@ export class ProjectsService {
       const { assigneeIds, labelIds } = input;
       const data = taskData(input);
       await this.validateTaskLinks(tx, scope, data.parentId, assigneeIds, labelIds);
+      const status = data.status ?? TaskStatus.TODO;
+      const position = await tx.task.count({ where: { ...scope, status } });
       const task = await tx.task.create({
-        data: { ...scope, ...data, title: input.title },
+        data: { ...scope, ...data, status, position, title: input.title },
       });
       await this.replaceTaskLinks(tx, scope, task.id, assigneeIds, labelIds);
+      await this.advanceBoard(tx, scope);
       return taskResponse(await tx.task.findUniqueOrThrow({
         where: { organizationId_projectId_id: { ...scope, id: task.id } },
         include: taskLinks,
@@ -144,15 +198,20 @@ export class ProjectsService {
     return this.scope.write(actor, path.orgId, async (tx) => {
       const scope = projectScope(path);
       const where = taskKey(path);
-      const existing = await tx.task.findUnique({ where, select: { id: true } });
-      if (!existing) throw new NotFoundException('Task not found');
+      const existing = await this.taskPosition(tx, path);
       const { assigneeIds, labelIds } = input;
       const data = taskData(input);
       await this.validateTaskLinks(tx, scope, data.parentId, assigneeIds, labelIds, path.taskId);
       await this.replaceTaskLinks(tx, scope, path.taskId, assigneeIds, labelIds);
+      let position: number | undefined;
+      if (data.status !== undefined && data.status !== existing.status) {
+        position = await tx.task.count({ where: { ...scope, status: data.status } });
+        await this.closePosition(tx, scope, existing);
+        await this.advanceBoard(tx, scope);
+      }
       const task = await tx.task.update({
         where, include: taskLinks,
-        data: { ...data, updatedAt: new Date() },
+        data: { ...data, position, updatedAt: new Date() },
       });
       return taskResponse(task);
     });
@@ -163,8 +222,10 @@ export class ProjectsService {
       const scope = projectScope(path);
       const child = await tx.task.findFirst({ where: { ...scope, parentId: path.taskId }, select: { id: true } });
       if (child) throw new ConflictException('Move or delete subtasks before deleting this task');
-      const deleted = await tx.task.deleteMany({ where: { ...scope, id: path.taskId } });
-      if (!deleted.count) throw new NotFoundException('Task not found');
+      const current = await this.taskPosition(tx, path);
+      await tx.task.delete({ where: taskKey(path) });
+      await this.closePosition(tx, scope, current);
+      await this.advanceBoard(tx, scope);
     });
   }
 
@@ -207,6 +268,51 @@ export class ProjectsService {
       const deleted = await tx.projectLabel.deleteMany({ where: { ...projectScope(path), id: path.labelId } });
       if (!deleted.count) throw new NotFoundException('Label not found');
     });
+  }
+
+  private async taskPosition(tx: Prisma.TransactionClient, path: TaskPath) {
+    const task = await tx.task.findUnique({
+      where: taskKey(path), select: { id: true, status: true, position: true },
+    });
+    if (!task) throw new NotFoundException('Task not found');
+    return task;
+  }
+
+  private async advanceBoard(tx: Prisma.TransactionClient, { organizationId, projectId }: ProjectScope) {
+    const { boardVersion } = await tx.project.update({
+      where: { organizationId_id: { organizationId, id: projectId } },
+      data: { boardVersion: { increment: 1 } },
+      select: { boardVersion: true },
+    });
+    return boardVersion;
+  }
+
+  private closePosition(tx: Prisma.TransactionClient, scope: ProjectScope, task: TaskPosition) {
+    return tx.task.updateMany({
+      where: { ...scope, status: task.status, position: { gt: task.position } },
+      data: { position: { decrement: 1 } },
+    });
+  }
+
+  private async shiftTasks(
+    tx: Prisma.TransactionClient, scope: ProjectScope, task: TaskPosition, status: TaskStatus, position: number,
+  ) {
+    if (task.status !== status) {
+      await this.closePosition(tx, scope, task);
+      await tx.task.updateMany({
+        where: { ...scope, status, position: { gte: position } },
+        data: { position: { increment: 1 } },
+      });
+    } else if (position !== task.position) {
+      const forward = position > task.position;
+      await tx.task.updateMany({
+        where: {
+          ...scope, status,
+          position: forward ? { gt: task.position, lte: position } : { gte: position, lt: task.position },
+        },
+        data: { position: { increment: forward ? -1 : 1 } },
+      });
+    }
   }
 
   private async label(tx: Prisma.TransactionClient, path: LabelPath) {

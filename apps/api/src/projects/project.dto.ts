@@ -209,6 +209,9 @@ class TimedResource extends OrganizationResource {
 }
 
 export class ProjectResponse extends TimedResource {
+  @ApiProperty({ type: 'integer', minimum: 0 })
+  boardVersion!: number;
+
   @ApiProperty()
   name!: string;
 
@@ -225,6 +228,9 @@ export class LabelResponse extends OrganizationResource {
 }
 
 export class TaskResponse extends TimedResource {
+  @ApiProperty({ type: 'integer', minimum: 0, description: 'Zero-based position within the status column' })
+  position!: number;
+
   @ApiProperty({ format: 'uuid' })
   projectId!: string;
 
@@ -277,4 +283,49 @@ export class TaskPage extends PageResponse {
 export class LabelPage extends PageResponse {
   @ApiProperty({ type: [LabelResponse] })
   items!: LabelResponse[];
+}
+
+export class MoveTask {
+  @ApiProperty({ enum: TaskStatus, enumName: 'TaskStatus' })
+  @IsEnum(TaskStatus)
+  status!: TaskStatus;
+
+  @ApiProperty({ type: 'integer', minimum: 0, description: 'Destination index after removing the task from its source column' })
+  @IsInt()
+  @Min(0)
+  @Max(2147483647)
+  position!: number;
+
+  @ApiProperty({ type: 'integer', minimum: 0, description: 'Version from the most recent board response' })
+  @IsInt()
+  @Min(0)
+  @Max(2147483647)
+  expectedVersion!: number;
+}
+
+export class BoardColumn {
+  @ApiProperty({ enum: TaskStatus, enumName: 'TaskStatus' })
+  status!: TaskStatus;
+
+  @ApiProperty({ type: [TaskResponse] })
+  tasks!: TaskResponse[];
+}
+
+export class BoardResponse {
+  @ApiProperty({ format: 'uuid' })
+  projectId!: string;
+
+  @ApiProperty({ type: 'integer', minimum: 0 })
+  version!: number;
+
+  @ApiProperty({ type: [BoardColumn] })
+  columns!: BoardColumn[];
+}
+
+export class MoveTaskResponse {
+  @ApiProperty({ type: 'integer', minimum: 0 })
+  version!: number;
+
+  @ApiProperty({ type: TaskResponse })
+  task!: TaskResponse;
 }
