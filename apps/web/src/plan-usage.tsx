@@ -1,5 +1,5 @@
-import { useQuery } from '@tanstack/react-query';
-import { api, orgKey, orgPath } from './api';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { api, orgKey, orgPath, write } from './api';
 import { useOrg } from './organization-context';
 import { Empty, ErrorNotice, Loading } from './ui';
 
@@ -54,5 +54,29 @@ export function PlanUsagePage() {
           {utcTime.format(new Date(usage.data.aiRequests.resetsAt))} UTC</time>.</p>
       </div>}
     </section>}
+    {manager && <ReportTimezone key={orgId} orgId={orgId} timezone={org.organization.timezone} />}
   </>;
+}
+
+function ReportTimezone({ orgId, timezone }: { orgId: string; timezone: string }) {
+  const client = useQueryClient();
+  const save = useMutation({
+    mutationFn: (timezone: string) => write<{ timezone: string }>(orgPath(orgId) + '/timezone', { timezone }, 'PATCH'),
+    onSuccess: async () => {
+      await Promise.all([
+        client.invalidateQueries({ queryKey: orgKey(orgId, 'summary') }),
+        client.invalidateQueries({ queryKey: orgKey(orgId, 'weekly-report') }),
+      ]);
+    },
+  });
+  return <form className="panel editor form-stack" onSubmit={(event) => {
+    event.preventDefault();
+    save.mutate(String(new FormData(event.currentTarget).get('timezone')));
+  }}>
+    <h2>Weekly report timezone</h2>
+    <label>IANA timezone<input name="timezone" defaultValue={timezone} required maxLength={80} placeholder="Asia/Kolkata" /></label>
+    <ErrorNotice error={save.error} />
+    <div className="actions"><button className="button" disabled={save.isPending}>Save timezone</button>
+      {save.isSuccess && <span role="status">Timezone saved.</span>}</div>
+  </form>;
 }

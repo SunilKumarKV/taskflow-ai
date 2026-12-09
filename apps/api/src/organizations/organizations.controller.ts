@@ -66,6 +66,18 @@ export class OrganizationsController {
     return this.organizations.rename(actor, org, nameFrom(body));
   }
 
+  @Patch(':orgId/timezone')
+  timezone(@ActorId() actor: string, @Param('orgId') org: string, @Body() body: unknown) {
+    const timezone = field(body, 'timezone').trim();
+    if (!/^[A-Za-z_][A-Za-z0-9_+/-]{0,79}$/.test(timezone)) throw new BadRequestException('Enter an IANA timezone');
+    try {
+      new Intl.DateTimeFormat('en', { timeZone: timezone });
+    } catch {
+      throw new BadRequestException('Enter an IANA timezone');
+    }
+    return this.organizations.setTimezone(actor, org, timezone);
+  }
+
   @Get(':orgId/members')
   listMembers(@ActorId() actor: string, @Param('orgId') org: string) {
     return this.organizations.listMembers(actor, org);

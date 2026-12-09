@@ -4,6 +4,8 @@ import { randomUUID } from 'node:crypto';
 import { OrganizationScope } from '../../organizations/organization-scope';
 import { Telemetry } from '../../observability/telemetry';
 import { PrismaService } from '../../prisma.service';
+import { type ReportDates, weeklyReport } from '../weekly-report';
+import { parseClientReport } from './client-report.schema';
 import { AiProvider } from './ai-provider';
 import {
   AiJobError, AiRequestsService, jobBackoffMs, leaseDurationMs, maxJobAttempts, requireAiProject, resultLifetimeMs,
@@ -45,22 +47,32 @@ export class AiJobProcessor {
     this.telemetry.record('job_running', context);
 
     try {
-      const snapshot = await this.scope.read(job.actorId, path.orgId, async (tx) => {
-        if (job.kind === AiRequestKind.PROJECT_INSIGHTS) return insightSnapshot(tx, path);
+      const { insights, clientReport } = await this.scope.read(job.actorId, path.orgId, async (tx, membership) => {
+        if (job.kind === AiRequestKind.PROJECT_INSIGHTS) return { insights: await insightSnapshot(tx, path) };
+        if (job.kind === AiRequestKind.WEEKLY_CLIENT_REPORT) {
+          if (!job.jobInput) throw new AiJobError('INTERRUPTED');
+          const dates = JSON.parse(job.jobInput) as ReportDates;
+          return { clientReport: await weeklyReport(tx, path, dates, membership.organization.timezone) };
+        }
         await requireAiProject(tx, path);
-        return null;
+        return {};
       });
 
       let jobResult: Prisma.InputJsonObject;
       let draftCount: number | undefined;
-      if (snapshot) {
-        const report = snapshot.input.metrics.total ? await this.requests.run(
-          (signal) => this.provider.generateProjectInsights(snapshot.input, signal),
-          (value) => parseProjectInsights(value, snapshot.input.tasks),
+      if (clientReport) {
+        const introduction = await this.requests.run(
+          (signal) => this.provider.generateClientReport(clientReport.summary, signal), parseClientReport,
+        );
+        jobResult = { introduction, revision: clientReport.revision };
+      } else if (insights) {
+        const report = insights.input.metrics.total ? await this.requests.run(
+          (signal) => this.provider.generateProjectInsights(insights.input, signal),
+          (value) => parseProjectInsights(value, insights.input.tasks),
         ) : null;
         const ids = new Set(report ?
           [...report.suggestedPriorities, ...report.potentialDelays].map(({ taskId }) => taskId) : []);
-        jobResult = { ...presentInsight(snapshot), report, taskReferences: snapshot.input.tasks.filter(({ id }) => ids.has(id)) };
+        jobResult = { ...presentInsight(insights), report, taskReferences: insights.input.tasks.filter(({ id }) => ids.has(id)) };
       } else {
         const description = job.jobInput;
         if (!description) throw new AiJobError('INTERRUPTED');
@@ -70,9 +82,9 @@ export class AiJobProcessor {
       }
 
       const saved = await this.scope.write(job.actorId, path.orgId, async (tx) => {
-        if (snapshot) {
+        if (insights) {
           const latest = await insightSnapshot(tx, path);
-          if (latest.revision !== snapshot.revision) throw new AiJobError('INTERRUPTED', 'PROJECT_CHANGED');
+          if (latest.revision !== insights.revision) throw new AiJobError('INTERRUPTED', 'PROJECT_CHANGED');
         } else await requireAiProject(tx, path);
         const completedAt = new Date();
         return tx.aiTaskRequest.updateMany({

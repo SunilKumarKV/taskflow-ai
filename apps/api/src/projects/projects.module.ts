@@ -16,11 +16,12 @@ import { ProjectInsightsService } from './ai/project-insights.service';
 import { CollaborationController } from './collaboration.controller';
 import { CollaborationService } from './collaboration.service';
 import { ProjectsController } from './projects.controller';
+import { WeeklyReportController } from './weekly-report.controller';
 import { ProjectsService } from './projects.service';
 
 @Module({
   imports: [AuthModule, OrganizationsModule, PrismaModule, ObservabilityModule, EntitlementsModule],
-  controllers: [ProjectsController, CollaborationController, AiTasksController, ProjectInsightsController, AiJobsController],
+  controllers: [ProjectsController, CollaborationController, AiTasksController, ProjectInsightsController, AiJobsController, WeeklyReportController],
   providers: [
     ProjectsService, CollaborationService, AiJobProcessor, AiRequestsService, AiTasksService, ProjectInsightsService,
     { provide: AiProvider, useClass: GeminiProvider },

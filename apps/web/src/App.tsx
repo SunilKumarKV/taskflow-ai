@@ -9,6 +9,7 @@ import { AuthScreen } from './auth';
 import { AnalyticsPage } from './analytics';
 import { AiTasksPage } from './ai-tasks';
 import { PlanUsagePage } from './plan-usage';
+import { WeeklyReportPage } from './weekly-report';
 import { ProjectInsightsPage } from './project-insights';
 import { useSession, useSignOut } from './session';
 import { useRealtime } from './realtime';
@@ -165,6 +166,7 @@ export default function App() {
         <Route path="settings" element={<PlanUsagePage />} />
         <Route path="projects/:projectId" element={<BoardPage />} />
         <Route path="projects/:projectId/ai" element={<AiTasksPage />} />
+        <Route path="projects/:projectId/weekly-report" element={<WeeklyReportPage />} />
         <Route path="projects/:projectId/insights" element={<ProjectInsightsPage />} />
         <Route path="projects/:projectId/activity" element={<ProjectActivity />} />
         <Route path="notifications" element={<Notifications />} />
