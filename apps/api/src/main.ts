@@ -8,6 +8,7 @@ async function bootstrap(): Promise<void> {
   const config = app.get(ConfigService);
   app.enableCors({
     origin: config.getOrThrow<string>('FRONTEND_ORIGIN'),
+    credentials: true,
   });
 
   const openApiConfig = new DocumentBuilder()
@@ -15,6 +16,7 @@ async function bootstrap(): Promise<void> {
     .setDescription('TaskFlow AI service API')
     .setVersion('1.0')
     .addTag('health')
+    .addTag('auth')
     .build();
   const openApiDocument = SwaggerModule.createDocument(app, openApiConfig);
   SwaggerModule.setup('docs', app, openApiDocument);
