@@ -65,15 +65,17 @@ model Organization {
   members     OrganizationMember[]
   workspaces  Workspace[]
   invitations OrganizationInvitation[]
+  projects    Project[]
 }
 
 model OrganizationMember {
-  organizationId String
-  userId         String
-  role           OrganizationRole @default(MEMBER)
-  organization   Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  user           User             @relation(fields: [userId], references: [id], onDelete: Restrict)
-  teams          TeamMember[]
+  organizationId  String
+  userId          String
+  role            OrganizationRole @default(MEMBER)
+  organization    Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user            User             @relation(fields: [userId], references: [id], onDelete: Restrict)
+  teams           TeamMember[]
+  taskAssignments TaskAssignee[]
 
   @@id([organizationId, userId])
   @@index([userId])
@@ -125,4 +127,95 @@ model OrganizationInvitation {
 
   @@unique([organizationId, email])
   @@index([issuedById])
+}
+
+enum TaskStatus {
+  TODO
+  IN_PROGRESS
+  DONE
+}
+
+enum TaskPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+model Project {
+  id             String         @id @default(uuid())
+  organizationId String
+  name           String
+  description    String?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  organization   Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  tasks          Task[]
+  labels         ProjectLabel[]
+
+  @@unique([organizationId, id])
+  @@index([organizationId, createdAt, id])
+}
+
+model Task {
+  id             String         @id @default(uuid())
+  organizationId String
+  projectId      String
+  parentId       String?
+  title          String
+  description    String?
+  deadline       DateTime?      @db.Timestamptz(3)
+  status         TaskStatus     @default(TODO)
+  priority       TaskPriority   @default(MEDIUM)
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  project        Project        @relation(fields: [organizationId, projectId], references: [organizationId, id], onDelete: Cascade)
+  parent         Task?          @relation("Subtasks", fields: [organizationId, projectId, parentId], references: [organizationId, projectId, id], onDelete: NoAction, onUpdate: NoAction)
+  subtasks       Task[]         @relation("Subtasks")
+  assignees      TaskAssignee[]
+  labels         TaskLabel[]
+
+  @@unique([organizationId, projectId, id])
+  @@index([organizationId, projectId, createdAt, id])
+  @@index([organizationId, projectId, parentId])
+  @@index([organizationId, projectId, status, createdAt, id])
+  @@index([organizationId, projectId, priority, createdAt, id])
+  @@index([organizationId, projectId, deadline])
+}
+
+model ProjectLabel {
+  id             String      @id @default(uuid())
+  organizationId String
+  projectId      String
+  name           String
+  project        Project     @relation(fields: [organizationId, projectId], references: [organizationId, id], onDelete: Cascade)
+  tasks          TaskLabel[]
+
+  @@unique([organizationId, projectId, id])
+  @@unique([organizationId, projectId, name])
+}
+
+model TaskAssignee {
+  organizationId String
+  projectId      String
+  taskId         String
+  userId         String
+  task           Task               @relation(fields: [organizationId, projectId, taskId], references: [organizationId, projectId, id], onDelete: Cascade)
+  member         OrganizationMember @relation(fields: [organizationId, userId], references: [organizationId, userId], onDelete: Cascade)
+
+  @@id([organizationId, projectId, taskId, userId])
+  @@index([organizationId, projectId, userId, taskId])
+  @@index([organizationId, userId])
+}
+
+model TaskLabel {
+  organizationId String
+  projectId      String
+  taskId         String
+  labelId        String
+  task           Task         @relation(fields: [organizationId, projectId, taskId], references: [organizationId, projectId, id], onDelete: Cascade)
+  label          ProjectLabel @relation(fields: [organizationId, projectId, labelId], references: [organizationId, projectId, id], onDelete: Cascade)
+
+  @@id([organizationId, projectId, taskId, labelId])
+  @@index([organizationId, projectId, labelId, taskId])
 }

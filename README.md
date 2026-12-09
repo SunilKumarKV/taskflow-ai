@@ -114,6 +114,36 @@ Invitations expire after 48 hours and use the same SMTP settings as auth emails.
 
 Organization roles apply only within their organization. Platform administration is a separate permission boundary. Any future platform administration API requires independent platform credentials or grants, explicit authorization on its own routes and services, and audit logging for cross-organization actions. This API defines organization roles only.
 
+## Project and task API
+
+All routes below are relative to `/organizations/:orgId/projects` and require a bearer access token and verified membership in that organization. The [OpenAPI UI](http://localhost:3000/docs) includes request and response schemas.
+
+| Method and path | Operation | Roles |
+| --- | --- | --- |
+| GET `/`, GET `/:projectId` | List or read projects | Owner, admin, member |
+| POST `/`, PATCH `/:projectId` | Create or update a project | Owner, admin |
+| DELETE `/:projectId` | Delete a project and its tasks and labels | Owner, admin |
+| GET `/:projectId/tasks`, GET `/:projectId/tasks/:taskId` | List or read tasks | Owner, admin, member |
+| POST `/:projectId/tasks`, PATCH `/:projectId/tasks/:taskId` | Create or update a task | Owner, admin, member |
+| DELETE `/:projectId/tasks/:taskId` | Delete a task without subtasks | Owner, admin |
+| GET `/:projectId/labels`, GET `/:projectId/labels/:labelId` | List or read project labels | Owner, admin, member |
+| POST `/:projectId/labels`, PATCH or DELETE `/:projectId/labels/:labelId` | Create, rename, or delete a project label | Owner, admin |
+
+Projects have a `name` and optional `description`. Tasks have a `title`, optional `description`, and the following fields.
+
+| Field | Values |
+| --- | --- |
+| `status` | `TODO` (default), `IN_PROGRESS`, or `DONE` |
+| `priority` | `LOW`, `MEDIUM` (default), `HIGH`, or `URGENT` |
+| `deadline` | ISO 8601 timestamp with an offset, or `null` to clear it |
+| `parentId` | Another task in the same project, or `null` for a top-level task |
+| `assigneeIds` | User IDs of verified organization members |
+| `labelIds` | IDs of labels in the same project |
+
+Omitted PATCH fields retain their values. A supplied assignee or label array replaces the existing assignments. Use an empty array to clear assignments. Move or delete subtasks before deleting their parent. Deleting a project label removes its assignments from tasks.
+
+List responses contain `items`, `total`, `limit`, and `offset`. The default page size is 25 and the maximum is 100. Projects and tasks sort by newest first with an ID tie-breaker. Projects accept a case-insensitive name filter `q`. Task filters include `status`, `priority`, `assigneeId`, `labelId`, `parentId` (use `root` for top-level tasks), and inclusive deadline bounds `dueFrom` and `dueTo`. Task filters combine with AND.
+
 ## Verification
 
 ```sh
@@ -126,7 +156,7 @@ npm run build
 GitHub Actions runs lint, type-check, tests, and builds on pushes to `main` and
 pull requests.
 
-The auth and organization integration suites use a test email adapter and a real PostgreSQL database. CI
+The auth, organization, and project integration suites use a test email adapter and a real PostgreSQL database. CI
 provides the database and applies migrations. To run it locally, apply the Prisma migrations
 to a disposable PostgreSQL database, then run `AUTH_TEST_DATABASE_URL=<connection-url> npm test`.
 The integration suites are skipped when that variable is unset.

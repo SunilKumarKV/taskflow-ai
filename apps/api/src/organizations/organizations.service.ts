@@ -6,10 +6,10 @@ import { OrganizationRole, Prisma } from '@prisma/client';
 import { AuthMail } from '../auth/auth-mail';
 import { digest, newToken } from '../auth/auth.service';
 import { PrismaService } from '../prisma.service';
+import { OrganizationScope, verified } from './organization-scope';
 
 const { OWNER, ADMIN, MEMBER } = OrganizationRole;
 export type InvitationRole = typeof ADMIN | typeof MEMBER;
-const verified = { emailVerifiedAt: { not: null } } as const;
 const invitationMinutes = 48 * 60;
 const invitationSelect = {
   id: true, email: true, organizationId: true, role: true, expiresAt: true,
@@ -26,7 +26,11 @@ function canManage(actor: OrganizationRole, target: OrganizationRole) {
 export class OrganizationsService {
   private readonly logger = new Logger(OrganizationsService.name);
 
-  constructor(private readonly db: PrismaService, private readonly mail: AuthMail) {}
+  constructor(
+    private readonly db: PrismaService,
+    private readonly mail: AuthMail,
+    private readonly scope: OrganizationScope,
+  ) {}
 
   async create(userId: string, name: string) {
     return this.db.$transaction(async (tx) => {
@@ -44,19 +48,19 @@ export class OrganizationsService {
   }
 
   get(userId: string, organizationId: string) {
-    return this.read(userId, organizationId, async (tx, membership) => ({
+    return this.scope.read(userId, organizationId, async (tx, membership) => ({
       organization: membership.organization, role: membership.role,
       workspaces: await tx.workspace.findMany({ where: { organizationId }, orderBy: { id: 'asc' } }),
     }));
   }
 
   rename(userId: string, organizationId: string, name: string) {
-    return this.write(userId, organizationId, (tx) =>
+    return this.scope.manage(userId, organizationId, (tx) =>
       tx.organization.update({ where: { id: organizationId }, data: { name } }));
   }
 
   listMembers(userId: string, organizationId: string) {
-    return this.read(userId, organizationId, (tx) => tx.organizationMember.findMany({
+    return this.scope.read(userId, organizationId, (tx) => tx.organizationMember.findMany({
       where: { organizationId, user: verified }, select: memberSelect, orderBy: { userId: 'asc' },
     }));
   }
@@ -72,8 +76,8 @@ export class OrganizationsService {
   private updateMembership(
     userId: string, organizationId: string, targetId: string, role?: OrganizationRole,
   ) {
-    return this.write(userId, organizationId, async (tx, actor) => {
-      const target = await this.membership(tx, targetId, organizationId);
+    return this.scope.manage(userId, organizationId, async (tx, actor) => {
+      const target = await this.scope.membership(tx, targetId, organizationId);
       if (!canManage(actor.role, target.role) || (role && actor.role !== OWNER)) {
         throw new ForbiddenException('Organization role does not permit this change');
       }
@@ -94,12 +98,12 @@ export class OrganizationsService {
   }
 
   createWorkspace(userId: string, organizationId: string, name: string) {
-    return this.write(userId, organizationId, (tx) =>
+    return this.scope.manage(userId, organizationId, (tx) =>
       tx.workspace.create({ data: { organizationId, name } }));
   }
 
   getWorkspace(userId: string, organizationId: string, workspaceId: string) {
-    return this.read(userId, organizationId, async (tx) => {
+    return this.scope.read(userId, organizationId, async (tx) => {
       const workspace = await this.workspace(tx, organizationId, workspaceId);
       const teams = await tx.team.findMany({
         where: { organizationId, workspaceId }, orderBy: { id: 'asc' },
@@ -109,7 +113,7 @@ export class OrganizationsService {
   }
 
   renameWorkspace(userId: string, organizationId: string, workspaceId: string, name: string) {
-    return this.write(userId, organizationId, async (tx) => {
+    return this.scope.manage(userId, organizationId, async (tx) => {
       await this.workspace(tx, organizationId, workspaceId);
       return tx.workspace.update({
         where: { organizationId_id: { organizationId, id: workspaceId } }, data: { name },
@@ -118,21 +122,21 @@ export class OrganizationsService {
   }
 
   async deleteWorkspace(userId: string, organizationId: string, workspaceId: string) {
-    await this.write(userId, organizationId, async (tx) => {
+    await this.scope.manage(userId, organizationId, async (tx) => {
       const result = await tx.workspace.deleteMany({ where: { organizationId, id: workspaceId } });
       if (!result.count) throw new NotFoundException('Workspace not found');
     });
   }
 
   createTeam(userId: string, organizationId: string, workspaceId: string, name: string) {
-    return this.write(userId, organizationId, async (tx) => {
+    return this.scope.manage(userId, organizationId, async (tx) => {
       await this.workspace(tx, organizationId, workspaceId);
       return tx.team.create({ data: { organizationId, workspaceId, name } });
     });
   }
 
   getTeam(userId: string, organizationId: string, workspaceId: string, teamId: string) {
-    return this.read(userId, organizationId, async (tx) => {
+    return this.scope.read(userId, organizationId, async (tx) => {
       const team = await this.team(tx, organizationId, workspaceId, teamId);
       const members = await tx.teamMember.findMany({
         where: { organizationId, teamId, membership: { user: verified } },
@@ -144,7 +148,7 @@ export class OrganizationsService {
   }
 
   renameTeam(userId: string, organizationId: string, workspaceId: string, teamId: string, name: string) {
-    return this.write(userId, organizationId, async (tx) => {
+    return this.scope.manage(userId, organizationId, async (tx) => {
       await this.team(tx, organizationId, workspaceId, teamId);
       return tx.team.update({
         where: { organizationId_id: { organizationId, id: teamId }, workspaceId }, data: { name },
@@ -153,7 +157,7 @@ export class OrganizationsService {
   }
 
   async deleteTeam(userId: string, organizationId: string, workspaceId: string, teamId: string) {
-    await this.write(userId, organizationId, async (tx) => {
+    await this.scope.manage(userId, organizationId, async (tx) => {
       const result = await tx.team.deleteMany({ where: { organizationId, workspaceId, id: teamId } });
       if (!result.count) throw new NotFoundException('Team not found');
     });
@@ -162,9 +166,9 @@ export class OrganizationsService {
   async assignTeamMember(
     userId: string, organizationId: string, workspaceId: string, teamId: string, targetId: string,
   ) {
-    await this.write(userId, organizationId, async (tx) => {
+    await this.scope.manage(userId, organizationId, async (tx) => {
       await this.team(tx, organizationId, workspaceId, teamId);
-      await this.membership(tx, targetId, organizationId);
+      await this.scope.membership(tx, targetId, organizationId);
       const data = { organizationId, teamId, userId: targetId };
       await tx.teamMember.upsert({ where: { organizationId_teamId_userId: data }, create: data, update: {} });
     });
@@ -173,7 +177,7 @@ export class OrganizationsService {
   async removeTeamMember(
     userId: string, organizationId: string, workspaceId: string, teamId: string, targetId: string,
   ) {
-    await this.write(userId, organizationId, async (tx) => {
+    await this.scope.manage(userId, organizationId, async (tx) => {
       await this.team(tx, organizationId, workspaceId, teamId);
       await tx.teamMember.deleteMany({ where: { organizationId, teamId, userId: targetId } });
     });
@@ -182,7 +186,7 @@ export class OrganizationsService {
   async invite(userId: string, organizationId: string, email: string, role: InvitationRole) {
     if (role !== MEMBER && role !== ADMIN) throw new BadRequestException('Invalid invitation role');
     const token = newToken();
-    const { invitation, name, tokenDigest } = await this.write(userId, organizationId, async (tx, actor) => {
+    const { invitation, name, tokenDigest } = await this.scope.manage(userId, organizationId, async (tx, actor) => {
       if (!canManage(actor.role, role)) throw new ForbiddenException('Cannot invite this role');
       this.mail.checkConfigured();
       const member = await tx.organizationMember.findFirst({ where: { organizationId, user: { email } } });
@@ -221,8 +225,8 @@ export class OrganizationsService {
   }
 
   listInvitations(userId: string, organizationId: string) {
-    return this.read(userId, organizationId, (tx, actor) => {
-      this.requireManager(actor.role);
+    return this.scope.read(userId, organizationId, (tx, actor) => {
+      this.scope.requireManager(actor.role);
       return tx.organizationInvitation.findMany({
         where: { organizationId, expiresAt: { gt: new Date() }, ...(actor.role === ADMIN ? { role: MEMBER } : {}) },
         select: invitationSelect, orderBy: { id: 'asc' },
@@ -231,7 +235,7 @@ export class OrganizationsService {
   }
 
   async cancelInvitation(userId: string, organizationId: string, invitationId: string) {
-    await this.write(userId, organizationId, async (tx, actor) => {
+    await this.scope.manage(userId, organizationId, async (tx, actor) => {
       const result = await tx.organizationInvitation.deleteMany({
         where: { id: invitationId, organizationId, ...(actor.role === ADMIN ? { role: MEMBER } : {}) },
       });
@@ -248,12 +252,12 @@ export class OrganizationsService {
       });
       if (!candidate) throw new NotFoundException('Invitation not found');
       const { organizationId } = candidate;
-      await this.lockOrganization(tx, organizationId);
+      await this.scope.lock(tx, organizationId);
       const invitation = await tx.organizationInvitation.findUnique({
         where: { digest: tokenDigest, organizationId, email: user.email, expiresAt: { gt: new Date() } },
       });
       if (!invitation) throw new NotFoundException('Invitation not found');
-      const issuer = await this.membership(tx, invitation.issuedById, organizationId);
+      const issuer = await this.scope.membership(tx, invitation.issuedById, organizationId);
       if (!canManage(issuer.role, invitation.role)) throw new NotFoundException('Invitation not found');
 
       const used = await tx.organizationInvitation.deleteMany({
@@ -266,46 +270,6 @@ export class OrganizationsService {
         select: { organizationId: true, role: true },
       });
     }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
-  }
-
-  private read<T>(
-    userId: string, organizationId: string,
-    query: (tx: Prisma.TransactionClient, membership: Awaited<ReturnType<OrganizationsService['membership']>>) => Promise<T>,
-  ) {
-    return this.db.$transaction(async (tx) =>
-      query(tx, await this.membership(tx, userId, organizationId)),
-    { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
-  }
-
-  private write<T>(
-    userId: string, organizationId: string,
-    query: (tx: Prisma.TransactionClient, membership: Awaited<ReturnType<OrganizationsService['membership']>>) => Promise<T>,
-  ) {
-    return this.db.$transaction(async (tx) => {
-      this.requireManager((await this.membership(tx, userId, organizationId)).role);
-      await this.lockOrganization(tx, organizationId);
-      const actor = await this.membership(tx, userId, organizationId);
-      this.requireManager(actor.role);
-      return query(tx, actor);
-    }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
-  }
-
-  private requireManager(role: OrganizationRole) {
-    if (role === MEMBER) throw new ForbiddenException('Organization role does not permit this operation');
-  }
-
-  // All organization mutations share this lock, including invitation acceptance and owner changes.
-  private async lockOrganization(tx: Prisma.TransactionClient, organizationId: string) {
-    await tx.$queryRaw`SELECT "id" FROM "Organization" WHERE "id" = ${organizationId} FOR UPDATE`;
-  }
-
-  private async membership(tx: Prisma.TransactionClient, userId: string, organizationId: string) {
-    const result = await tx.organizationMember.findUnique({
-      where: { organizationId_userId: { organizationId, userId }, user: verified },
-      include: { organization: true },
-    });
-    if (!result) throw new NotFoundException('Organization membership not found');
-    return result;
   }
 
   private async verifiedUser(tx: Prisma.TransactionClient, userId: string) {

@@ -18,6 +18,7 @@ async function bootstrap(): Promise<void> {
     .addTag('health')
     .addTag('auth')
     .addTag('organizations')
+    .addTag('projects')
     .addBearerAuth()
     .build();
   const openApiDocument = SwaggerModule.createDocument(app, openApiConfig);
