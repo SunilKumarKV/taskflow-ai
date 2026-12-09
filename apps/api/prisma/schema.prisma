@@ -158,6 +158,8 @@ model Project {
   tasks          Task[]
   labels         ProjectLabel[]
 
+  completions TaskCompletion[]
+
   @@unique([organizationId, id])
   @@index([organizationId, createdAt, id])
 }
@@ -338,4 +340,16 @@ model AiTaskRequest {
   @@index([resultExpiresAt])
   @@index([organizationId, createdAt])
   @@index([organizationId, projectId, createdAt, id])
+}
+
+model TaskCompletion {
+  id             BigInt   @id @default(autoincrement())
+  organizationId String
+  projectId      String
+  taskId         String
+  completedAt    DateTime @default(now()) @db.Timestamptz(3)
+  project        Project  @relation(fields: [organizationId, projectId], references: [organizationId, id], onDelete: Cascade)
+
+  @@index([organizationId, completedAt, projectId, taskId])
+  @@index([organizationId, projectId, completedAt, taskId])
 }

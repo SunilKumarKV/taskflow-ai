@@ -202,3 +202,11 @@ a.dashboard-row:hover { color: var(--accent); }
 .collaboration-row > header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 14px; }
 .collaboration-row time { color: var(--muted); font-size: .8rem; }
 .comment-body { white-space: pre-wrap; }
+
+.analytics-filters { margin: 0; }
+.analytics-table-scroll { overflow-x: auto; }
+.analytics-table { width: 100%; min-width: max-content; border-collapse: collapse; text-align: left; font-size: .875rem; }
+.analytics-table caption { padding-bottom: 10px; color: var(--muted); text-align: left; caption-side: top; }
+.analytics-table th, .analytics-table td { padding: 10px 12px; border-bottom: 1px solid var(--border); }
+.analytics-table thead { background: var(--tint); }
+.analytics-table td { font-variant-numeric: tabular-nums; }

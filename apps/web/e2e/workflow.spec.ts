@@ -209,4 +209,19 @@ test('release smoke: auth, invitations, tenant isolation, board persistence and 
   await page.reload();
   await expect(todo.getByRole('link', { name: 'Approve the release checklist' })).toBeVisible();
   await expect(todo.getByRole('link', { name: 'Schedule a review' })).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Open navigation' }).click();
+  await page.getByRole('link', { name: 'Analytics', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Analytics', exact: true })).toBeVisible();
+  await expect(page.getByRole('row', { name: /Product launch/ })).toContainText('0%');
+  await expect(page.getByLabel('Analytics totals').getByText('Completed in range')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Open tasks by assignee' })).toBeVisible();
+  await page.getByLabel('Project', { exact: true }).selectOption({ label: 'Product launch' });
+  const filteredReport = page.waitForResponse((response) =>
+    response.url().includes('/analytics?') && new URL(response.url()).searchParams.has('projectId'));
+  await page.getByRole('button', { name: 'Apply filters' }).click();
+  expect(await (await filteredReport).json()).toMatchObject({
+    summary: { completedInRange: 1, open: 2, unassignedOpen: 2 },
+  });
+
 });

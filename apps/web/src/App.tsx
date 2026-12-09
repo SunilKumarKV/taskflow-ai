@@ -1,11 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowRight, Bell, Building2, FolderKanban, LayoutDashboard, LogOut, Mail, Menu, Plus, X } from 'lucide-react';
+import { ArrowRight, Bell, Building2, ChartNoAxesColumnIncreasing, FolderKanban, LayoutDashboard, LogOut, Mail, Menu, Plus, X } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
 import {
   Link, Navigate, NavLink, Outlet, Route, Routes, useLocation, useMatch, useNavigate, useOutletContext, useParams,
 } from 'react-router-dom';
 import { type Account, api, type Membership, type Named, type Organization, orgKey, orgPath, write } from './api';
 import { AuthScreen } from './auth';
+import { AnalyticsPage } from './analytics';
 import { AiTasksPage } from './ai-tasks';
 import { ProjectInsightsPage } from './project-insights';
 import { useSession, useSignOut } from './session';
@@ -59,6 +60,7 @@ function Shell({ account }: { account: Account }) {
         {active && <>
           <NavLink to={prefix} end><LayoutDashboard size={18} /> Dashboard</NavLink>
           <NavLink to={prefix + '/projects'}><FolderKanban size={18} /> Projects</NavLink>
+          <NavLink to={prefix + '/analytics'}><ChartNoAxesColumnIncreasing size={18} /> Analytics</NavLink>
           <NavLink to={prefix + '/notifications'}><Bell size={18} /> Notifications</NavLink>
           {active.role !== 'MEMBER' && <NavLink to={prefix + '/invitations'}><Mail size={18} /> Invitations</NavLink>}
         </>}
@@ -146,6 +148,7 @@ export default function App() {
       <Route path="org/:orgId" element={<OrganizationLayout />}>
         <Route index element={<Dashboard />} />
         <Route path="projects" element={<Projects />} />
+        <Route path="analytics" element={<AnalyticsPage />} />
         <Route path="projects/:projectId" element={<BoardPage />} />
         <Route path="projects/:projectId/ai" element={<AiTasksPage />} />
         <Route path="projects/:projectId/insights" element={<ProjectInsightsPage />} />
