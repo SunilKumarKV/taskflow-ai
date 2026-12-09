@@ -184,6 +184,26 @@ PostgreSQL publishes change signals on commit. Rolled-back writes produce no sig
 
 Apply the realtime migration before deploying, and allow WebSocket upgrades at the API proxy. Each API instance listens on PostgreSQL using a session connection. If `DATABASE_URL` uses transaction pooling, set `REALTIME_DATABASE_URL` to a direct connection to the same database.
 
+### AI task drafts
+
+From a project board, open **Generate tasks**. Enter or edit the project description, then review, edit, or deselect the drafts. **Save selected tasks** adds the selection to the end of the project's To do column in one transaction. Each saved task gets the standard project activity record. Only the member who generated a preview can approve it, and each request can be approved once.
+
+Set `GEMINI_API_KEY` on the API server to enable generation. `GEMINI_MODEL` selects a model that supports structured JSON output. The default is `gemini-3.8-flash`. Format details are in [Google's structured-output documentation](https://ai.google.dev/gemini-api/docs/structured-output).
+
+`AI_DAILY_LIMIT` defaults to 20 attempts per organization and resets at midnight UTC. Pending requests, timeouts, and provider failures count once the call is reserved. The API reserves quota in PostgreSQL before contacting Gemini. `AI_TIMEOUT_MS` defaults to 15,000. Approving a preview does not call the provider.
+
+All routes are relative to `/organizations/:orgId/projects/:projectId/ai/task-drafts` and require verified membership.
+
+| Method and path | Operation |
+| --- | --- |
+| POST `/` | Generate a preview from a `description` of 1 to 4,000 characters |
+| GET `/` | List request metadata with `limit` and `offset` |
+| POST `/:requestId/approve` | Save a nonempty selection of edited `drafts` |
+
+The draft schema allows up to ten items with `title`, `description`, and `priority`. The server validates both Gemini output and edits submitted for approval. Generation responds with HTTP 429 and a reset timestamp when quota is exhausted, 503 when it is unconfigured, 504 on timeout, or 502 for a provider error or invalid output.
+
+Only the supplied project description is sent to Gemini. Leave out confidential information. TaskFlow stores request IDs, scope, actor IDs, timestamps, counts, and status. Prompt text and unapproved drafts stay out of the database. Reloading the preview page discards unsaved drafts.
+
 ## Verification
 
 ```sh

@@ -1,11 +1,12 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
-import { ActivityAction, Prisma, TaskStatus } from '@prisma/client';
+import { ActivityAction, AiTaskStatus, Prisma, TaskStatus } from '@prisma/client';
 import { OrganizationScope, verified } from '../organizations/organization-scope';
 import {
   CreateProject, CreateTask, LabelPath, MoveTask, PageQuery, ProjectPath, ProjectQuery, TaskPath, TaskQuery,
   UpdateProject, UpdateTask,
 } from './project.dto';
 
+import type { TaskDraft } from './ai/task-draft.schema';
 import { recordActivity } from './project-activity';
 
 const pageOrder = [{ createdAt: 'desc' }, { id: 'desc' }] satisfies
@@ -157,22 +158,51 @@ export class ProjectsService {
     return this.scope.write(actor, path.orgId, async (tx) => {
       const scope = projectScope(path);
       await this.project(tx, scope);
-      const { assigneeIds, labelIds } = input;
-      const data = taskData(input);
-      await this.validateTaskLinks(tx, scope, data.parentId, assigneeIds, labelIds);
-      const status = data.status ?? TaskStatus.TODO;
-      const position = await tx.task.count({ where: { ...scope, status } });
-      const task = await tx.task.create({
-        data: { ...scope, ...data, status, position, title: input.title },
-      });
-      await this.replaceTaskLinks(tx, scope, task.id, assigneeIds, labelIds);
+      const task = await this.appendTask(tx, scope, actor, input);
       await this.advanceBoard(tx, scope);
-      await recordActivity(tx, scope, actor, ActivityAction.TASK_CREATED, task.id, task.title);
-      return taskResponse(await tx.task.findUniqueOrThrow({
-        where: { organizationId_projectId_id: { ...scope, id: task.id } },
-        include: taskLinks,
-      }));
+      return task;
     });
+  }
+
+  approveDraftTasks(actor: string, path: ProjectPath, requestId: string, drafts: TaskDraft[]) {
+    return this.scope.write(actor, path.orgId, async (tx) => {
+      const scope = projectScope(path);
+      await this.project(tx, scope);
+      const where = { id: requestId, ...scope, actorId: actor };
+      const request = await tx.aiTaskRequest.findUnique({ where });
+      if (!request) throw new NotFoundException('AI generation request not found');
+      if (request.status !== AiTaskStatus.SUCCEEDED || request.approvedAt) {
+        throw new ConflictException('This request is unavailable for approval or was already approved');
+      }
+      if (drafts.length > (request.draftCount ?? 0)) {
+        throw new BadRequestException('Too many drafts selected for this request');
+      }
+
+      const tasks = [];
+      for (const draft of drafts) tasks.push(await this.appendTask(tx, scope, actor, draft));
+      await this.advanceBoard(tx, scope);
+      await tx.aiTaskRequest.update({
+        where, data: { approvedAt: new Date(), approvedCount: tasks.length },
+      });
+      return { tasks };
+    });
+  }
+
+  private async appendTask(tx: Prisma.TransactionClient, scope: ProjectScope, actor: string, input: CreateTask) {
+    const { assigneeIds, labelIds } = input;
+    const data = taskData(input);
+    await this.validateTaskLinks(tx, scope, data.parentId, assigneeIds, labelIds);
+    const status = data.status ?? TaskStatus.TODO;
+    const position = await tx.task.count({ where: { ...scope, status } });
+    const task = await tx.task.create({
+      data: { ...scope, ...data, status, position, title: input.title },
+    });
+    await this.replaceTaskLinks(tx, scope, task.id, assigneeIds, labelIds);
+    await recordActivity(tx, scope, actor, ActivityAction.TASK_CREATED, task.id, task.title);
+    return taskResponse(await tx.task.findUniqueOrThrow({
+      where: { organizationId_projectId_id: { ...scope, id: task.id } },
+      include: taskLinks,
+    }));
   }
 
   listTasks(actor: string, path: ProjectPath, filters: TaskQuery) {

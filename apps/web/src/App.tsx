@@ -6,6 +6,7 @@ import {
 } from 'react-router-dom';
 import { type Account, api, type Membership, type Named, type Organization, orgKey, orgPath, write } from './api';
 import { AuthScreen } from './auth';
+import { AiTasksPage } from './ai-tasks';
 import { useSession, useSignOut } from './session';
 import { useRealtime } from './realtime';
 import type { OrgContext } from './organization-context';
@@ -145,6 +146,7 @@ export default function App() {
         <Route index element={<Dashboard />} />
         <Route path="projects" element={<Projects />} />
         <Route path="projects/:projectId" element={<BoardPage />} />
+        <Route path="projects/:projectId/ai" element={<AiTasksPage />} />
         <Route path="projects/:projectId/activity" element={<ProjectActivity />} />
         <Route path="notifications" element={<Notifications />} />
         <Route path="projects/:projectId/tasks/:taskId" element={<TaskDetail />} />

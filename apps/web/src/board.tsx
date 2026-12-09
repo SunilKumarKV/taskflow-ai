@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, CalendarDays, ChevronDown, CircleDot, GripVertical, History, Plus } from 'lucide-react';
+import { ArrowLeft, CalendarDays, ChevronDown, CircleDot, GripVertical, History, Plus, Sparkles } from 'lucide-react';
 import { type DragEvent, type FormEvent, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
@@ -124,7 +124,8 @@ function Kanban({ orgId, projectId }: { orgId: string; projectId: string }) {
     <Link className="back-link" to={`/org/${orgId}/projects`}><ArrowLeft size={16} /> Projects</Link>
     <div className="page-heading"><div><h1>{project.data?.name ?? 'Project board'}</h1>
       {project.data?.description && <p>{project.data.description}</p>}</div>
-      <div className="actions"><Link className="button" to={route + '/activity'}><History size={17} /> Project activity</Link>
+      <div className="actions"><Link className="button" to={route + '/ai'}><Sparkles size={17} /> Generate tasks</Link>
+        <Link className="button" to={route + '/activity'}><History size={17} /> Project activity</Link>
         <button className="button primary" disabled={!lanes || move.isPending} onClick={() => setCreating('TODO')}><Plus size={18} /> New task</button></div></div>
     <ErrorNotice error={project.error || query.error} />
     {move.error instanceof ApiError && move.error.status === 409 ?
