@@ -149,4 +149,33 @@ test('register, verify, create a task, and move it on the board', async ({ page,
   await page.getByRole('button', { name: 'Open navigation' }).click();
   await page.getByLabel('Organization', { exact: true }).selectOption({ label: organization });
   await expect(page.getByRole('link', { name: /Product launch/ })).toBeVisible();
+
+  await page.getByRole('link', { name: /Product launch/ }).click();
+  const taskHref = await done.getByRole('link', { name: title }).getAttribute('href');
+  const taskApi = rest + taskHref!.replace('/org/', '/organizations/');
+  await page.getByRole('link', { name: 'Project insights' }).click();
+  await expect(page.getByRole('heading', { name: 'Current progress' })).toBeVisible();
+
+  let bearer = '';
+  await page.route('**/ai/insights', async (route) => {
+    if (route.request().method() !== 'POST') return route.continue();
+    bearer = route.request().headers().authorization;
+    const facts = await route.fetch({ method: 'GET' });
+    await route.fulfill({
+      response: facts,
+      json: {
+        ...await facts.json(),
+        report: { summary: 'Launch tasks are complete.', progress: 'The checklist has been reviewed.',
+          suggestedPriorities: [], potentialDelays: [] },
+        taskReferences: [],
+      },
+    });
+  });
+  await page.getByRole('button', { name: 'Generate report' }).click();
+  await expect(page.getByText('Launch tasks are complete.', { exact: true })).toBeVisible();
+  expect((await request.patch(taskApi, {
+    headers: { Authorization: bearer }, data: { status: 'TODO' },
+  })).status()).toBe(200);
+  await expect(page.getByText(/Project data changed since this report/)).toBeVisible();
+
 });

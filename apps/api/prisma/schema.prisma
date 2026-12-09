@@ -302,18 +302,24 @@ enum AiTaskStatus {
   INTERRUPTED
 }
 
+enum AiRequestKind {
+  TASK_DRAFTS
+  PROJECT_INSIGHTS
+}
+
 model AiTaskRequest {
-  id             String       @id @default(uuid())
+  id             String        @id @default(uuid())
   organizationId String
   projectId      String
   actorId        String
-  status         AiTaskStatus @default(PENDING)
+  kind           AiRequestKind @default(TASK_DRAFTS)
+  status         AiTaskStatus  @default(PENDING)
   draftCount     Int?
   approvedCount  Int?
-  createdAt      DateTime     @default(now())
+  createdAt      DateTime      @default(now())
   completedAt    DateTime?
   approvedAt     DateTime?
-  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  organization   Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 
   @@index([organizationId, createdAt])
   @@index([organizationId, projectId, createdAt, id])

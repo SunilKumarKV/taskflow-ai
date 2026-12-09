@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
-import { ActivityAction, AiTaskStatus, Prisma, TaskStatus } from '@prisma/client';
+import { ActivityAction, AiRequestKind, AiTaskStatus, Prisma, TaskStatus } from '@prisma/client';
 import { OrganizationScope, verified } from '../organizations/organization-scope';
 import {
   CreateProject, CreateTask, LabelPath, MoveTask, PageQuery, ProjectPath, ProjectQuery, TaskPath, TaskQuery,
@@ -168,7 +168,7 @@ export class ProjectsService {
     return this.scope.write(actor, path.orgId, async (tx) => {
       const scope = projectScope(path);
       await this.project(tx, scope);
-      const where = { id: requestId, ...scope, actorId: actor };
+      const where = { id: requestId, ...scope, actorId: actor, kind: AiRequestKind.TASK_DRAFTS };
       const request = await tx.aiTaskRequest.findUnique({ where });
       if (!request) throw new NotFoundException('AI generation request not found');
       if (request.status !== AiTaskStatus.SUCCEEDED || request.approvedAt) {
