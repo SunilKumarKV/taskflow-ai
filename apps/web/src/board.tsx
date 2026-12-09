@@ -1,11 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, CalendarDays, ChevronDown, CircleDot, GripVertical, Plus } from 'lucide-react';
+import { ArrowLeft, CalendarDays, ChevronDown, CircleDot, GripVertical, History, Plus } from 'lucide-react';
 import { type DragEvent, type FormEvent, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
   api, ApiError, type Board, boardKey, type Member, type Named, orgKey, orgPath, type Page, type Priority,
   type Project, projectPath, type Status, statusNames, statuses, type Task, write,
 } from './api';
+import { TaskComments } from './collaboration';
 import { useOrg } from './organization-context';
 import { readableDate } from './api';
 import { Empty, ErrorNotice, Loading } from './ui';
@@ -77,6 +78,7 @@ function Kanban({ orgId, projectId }: { orgId: string; projectId: string }) {
         await Promise.all([
           client.invalidateQueries({ queryKey: key, exact: true }),
           client.invalidateQueries({ queryKey: orgKey(orgId, 'task', projectId) }),
+          client.invalidateQueries({ queryKey: orgKey(orgId, 'activity', projectId) }),
         ]);
       } finally {
         moveInFlight.current = false;
@@ -90,7 +92,10 @@ function Kanban({ orgId, projectId }: { orgId: string; projectId: string }) {
     mutationFn: (payload: object) => write<Task>(path + '/tasks', payload),
     onSuccess: async () => {
       setCreating(null);
-      await client.invalidateQueries({ queryKey: key, exact: true });
+      await Promise.all([
+        client.invalidateQueries({ queryKey: key, exact: true }),
+        client.invalidateQueries({ queryKey: orgKey(orgId, 'activity', projectId) }),
+      ]);
     },
   });
 
@@ -119,7 +124,8 @@ function Kanban({ orgId, projectId }: { orgId: string; projectId: string }) {
     <Link className="back-link" to={`/org/${orgId}/projects`}><ArrowLeft size={16} /> Projects</Link>
     <div className="page-heading"><div><h1>{project.data?.name ?? 'Project board'}</h1>
       {project.data?.description && <p>{project.data.description}</p>}</div>
-      <button className="button primary" disabled={!lanes || move.isPending} onClick={() => setCreating('TODO')}><Plus size={18} /> New task</button></div>
+      <div className="actions"><Link className="button" to={route + '/activity'}><History size={17} /> Project activity</Link>
+        <button className="button primary" disabled={!lanes || move.isPending} onClick={() => setCreating('TODO')}><Plus size={18} /> New task</button></div></div>
     <ErrorNotice error={project.error || query.error} />
     {move.error instanceof ApiError && move.error.status === 409 ?
       <p className="notice error" role="alert">The board changed while you were moving the task. Its latest order has been requested. Try the move again.</p> :
@@ -242,13 +248,18 @@ function TaskPanel({ orgId, projectId, taskId }: { orgId: string; projectId: str
       await Promise.all([
         client.invalidateQueries({ queryKey: boardKey(orgId, projectId) }),
         client.invalidateQueries({ queryKey: orgKey(orgId, 'subtasks', projectId) }),
+        client.invalidateQueries({ queryKey: orgKey(orgId, 'activity', projectId) }),
       ]);
     },
   });
   const add = useMutation({
     mutationFn: (title: string) => write<Task>(projectPath(orgId, projectId) + '/tasks', { title, parentId: taskId }),
     onSuccess: async () => {
-      await Promise.all([client.invalidateQueries({ queryKey: boardKey(orgId, projectId) }), client.invalidateQueries({ queryKey: orgKey(orgId, 'subtasks', projectId, taskId) })]);
+      await Promise.all([
+        client.invalidateQueries({ queryKey: boardKey(orgId, projectId) }),
+        client.invalidateQueries({ queryKey: orgKey(orgId, 'subtasks', projectId, taskId) }),
+        client.invalidateQueries({ queryKey: orgKey(orgId, 'activity', projectId) }),
+      ]);
     },
   });
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -297,6 +308,7 @@ function TaskPanel({ orgId, projectId, taskId }: { orgId: string; projectId: str
             <button className="button" disabled={add.isPending}><Plus size={16} /> Add subtask</button></form>
         </section>
       </div>
+      <TaskComments orgId={orgId} projectId={projectId} taskId={taskId} members={members.data} />
     </>}
   </>;
 }

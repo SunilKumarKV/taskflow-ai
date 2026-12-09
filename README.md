@@ -154,6 +154,26 @@ Send `POST /organizations/:orgId/projects/:projectId/tasks/:taskId/move` with `{
 
 Moves use the existing organization write lock and compare the supplied version to the current project board version. The first move with a matching version commits the task, adjacent positions, and incremented version in one transaction. A competing move with the old version receives HTTP 409 and makes no changes. Reload the board and recompute the destination before retrying. Task creation and status changes through the task API append to the destination column and also increment the board version. Deletion closes the gap and increments the version. Edits that leave the column and order unchanged through the task PATCH endpoint do not increment the version.
 
+### Comments, notifications, and activity
+
+All routes are relative to `/organizations/:orgId` and require verified organization membership.
+
+| Method and path | Behavior |
+| --- | --- |
+| GET `/projects/:projectId/tasks/:taskId/comments` | List comments on the specified task |
+| POST `/projects/:projectId/tasks/:taskId/comments` | Create a comment with `body`, a client-generated UUID `requestId`, and optional `mentionIds` |
+| GET `/notifications` | List the caller's mention notifications. Use `unread=true` for unread items only |
+| PATCH `/notifications/:notificationId/read` | Mark one of the caller's notifications as read and preserve its first read time on retry |
+| GET `/projects/:projectId/activity` | List events for the project, including its recorded history after deletion |
+
+Lists accept `limit` and `offset` and return `items`, `total`, `limit`, and `offset`. They sort by newest first with an ID tie-breaker. The notification inbox also returns `unreadCount`.
+
+Mention IDs must identify verified members of the same organization. Each mentioned account gets one notification per comment. Self-mentions generate no notification. Reuse the original request ID when retrying a comment. The same body and mention set return the original comment. Changed content under that ID receives HTTP 409. The comment, notifications, and activity event commit together. Deleting a task removes its comments and the notifications tied to them.
+
+Project activity starts when this migration is deployed. It records the actor, affected resource, action, and time for project and task changes, board moves, labels, and new comments. The feed omits comment text. Active organization members can read the history.
+
+In the web app, post comments and choose mentions from the task detail screen. Open **Notifications** from the organization navigation to read mentions, or **Project activity** from the board to see the change history.
+
 ## Verification
 
 ```sh

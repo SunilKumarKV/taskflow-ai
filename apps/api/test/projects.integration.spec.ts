@@ -334,6 +334,101 @@ integration('projects and tasks HTTP lifecycle (PostgreSQL)', () => {
       .toBe(200);
   });
 
+  it('scopes comments and notifications, validates mentions, and deduplicates concurrent comment retries', async () => {
+    const project = await create(owner, primary, { name: 'Comments test' });
+    const projectUrl = primary + '/' + project.id;
+    const task = await create(member, projectUrl + '/tasks', { title: 'Discuss this' });
+    const comments = projectUrl + '/tasks/' + task.id + '/comments';
+    const ownNotifications = primary.replace(/\/projects$/, '/notifications');
+    const foreignNotifications = foreign.replace(/\/projects$/, '/notifications');
+    const siblingProject = await create(owner, primary, { name: 'Wrong project' });
+    const wrongProject = primary + '/' + siblingProject.id + '/tasks/' + task.id + '/comments';
+
+    expect((await request(outsider, comments)).status).toBe(404);
+    expect((await request(member, wrongProject)).status).toBe(404);
+    expect((await request(outsider, ownNotifications)).status).toBe(404);
+    const payload = { requestId: randomUUID(), body: 'Please review', mentionIds: [admin.id, member.id] };
+    expect((await request(outsider, comments, 'POST', payload)).status).toBe(404);
+    expect((await request(member, comments, 'POST', { ...payload, mentionIds: [outsider.id] })).status).toBe(400);
+    expect(await (await request(owner, comments)).json()).toMatchObject({ items: [], total: 0 });
+
+    const retries = await Promise.all([
+      request(member, comments, 'POST', payload),
+      request(member, comments, 'POST', { ...payload, mentionIds: [...payload.mentionIds].reverse() }),
+    ]);
+    expect(retries.map(({ status }) => status)).toEqual([201, 201]);
+    const [first, second] = await Promise.all(retries.map(async (response) => await response.json() as Item));
+    expect(first.id).toBe(second.id);
+    expect((await request(member, comments, 'POST', { ...payload, body: 'Changed body' })).status).toBe(409);
+    expect(await (await request(owner, comments + '?limit=1')).json()).toMatchObject({
+      total: 1, items: [{ id: first.id, body: payload.body, author: { id: member.id } }],
+    });
+
+    const notifications = await (await request(admin, ownNotifications)).json() as {
+      items: { id: string; readAt: string | null }[]; total: number; unreadCount: number;
+    };
+    expect(notifications).toMatchObject({ total: 1, unreadCount: 1, items: [{ readAt: null, comment: { id: first.id } }] });
+    expect(await (await request(owner, ownNotifications)).json()).toMatchObject({ total: 0, unreadCount: 0 });
+    expect(await (await request(member, ownNotifications)).json()).toMatchObject({ total: 0, unreadCount: 0 });
+
+    const notificationId = notifications.items[0].id;
+    const read = ownNotifications + '/' + notificationId + '/read';
+    expect((await request(owner, read, 'PATCH')).status).toBe(404);
+    expect((await request(outsider, foreignNotifications + '/' + notificationId + '/read', 'PATCH')).status).toBe(404);
+    const marked = await (await request(admin, read, 'PATCH')).json() as { readAt: string };
+    expect(marked.readAt).toEqual(expect.any(String));
+    expect(await (await request(admin, read, 'PATCH')).json()).toMatchObject({ readAt: marked.readAt });
+    expect(await (await request(admin, ownNotifications + '?unread=true')).json()).toMatchObject({ total: 0, unreadCount: 0 });
+    expect((await request(member, comments, 'POST', payload)).status).toBe(201);
+    expect(await (await request(admin, ownNotifications)).json()).toMatchObject({
+      total: 1, unreadCount: 0, items: [{ id: notificationId, readAt: marked.readAt }],
+    });
+    const activity = await (await request(owner, projectUrl + '/activity')).json() as { items: { action: string }[] };
+    expect(activity.items.filter(({ action }) => action === 'TASK_COMMENTED')).toHaveLength(1);
+  });
+
+  it('records committed project and task changes with actor and resource in an authorized paginated feed', async () => {
+    const project = await create(owner, primary, { name: 'Activity test' });
+    const scoped = primary + '/' + project.id;
+    const task = await create(member, scoped + '/tasks', { title: 'Track this task' });
+    const taskUrl = scoped + '/tasks/' + task.id;
+    const feed = scoped + '/activity';
+    expect((await request(member, scoped, 'PATCH', { name: 'Denied' })).status).toBe(403);
+    expect((await request(owner, scoped, 'PATCH', { name: 'Renamed project' })).status).toBe(200);
+    expect((await request(member, taskUrl, 'PATCH', { title: 'Renamed task' })).status).toBe(200);
+    expect((await request(member, taskUrl + '/move', 'POST', {
+      status: 'DONE', position: 0, expectedVersion: 0,
+    })).status).toBe(409);
+    expect((await request(member, taskUrl + '/move', 'POST', {
+      status: 'DONE', position: 0, expectedVersion: 1,
+    })).status).toBe(200);
+    expect((await request(owner, taskUrl, 'DELETE')).status).toBe(204);
+    expect((await request(outsider, feed)).status).toBe(404);
+    expect((await request(outsider, foreign + '/' + project.id + '/activity')).status).toBe(404);
+
+    const offsets = [0, 2, 4];
+    const results = await Promise.all(offsets.map(async (offset) =>
+      await (await request(member, feed + '?limit=2&offset=' + offset)).json() as {
+        total: number; items: { id: string; actorId: string; action: string; resourceId: string }[];
+      }));
+    const events = results.flatMap(({ items }) => items);
+    expect(results.map(({ total }) => total)).toEqual([6, 6, 6]);
+    expect(new Set(events.map(({ id }) => id)).size).toBe(6);
+    expect(events).toEqual(expect.arrayContaining([
+      expect.objectContaining({ action: 'PROJECT_CREATED', actorId: owner.id, resourceId: project.id }),
+      expect.objectContaining({ action: 'PROJECT_UPDATED', actorId: owner.id, resourceName: 'Renamed project' }),
+      expect.objectContaining({ action: 'TASK_CREATED', actorId: member.id, resourceId: task.id }),
+      expect.objectContaining({ action: 'TASK_UPDATED', actorId: member.id, resourceName: 'Renamed task' }),
+      expect.objectContaining({ action: 'TASK_MOVED', actorId: member.id, resourceId: task.id }),
+      expect.objectContaining({ action: 'TASK_DELETED', actorId: owner.id, resourceId: task.id }),
+    ]));
+    expect((await request(owner, scoped, 'DELETE')).status).toBe(204);
+    expect(await (await request(member, feed + '?limit=1')).json()).toMatchObject({
+      total: 7, items: [{ action: 'PROJECT_DELETED', actorId: owner.id, resourceId: project.id }],
+    });
+    expect((await request(outsider, feed)).status).toBe(404);
+  });
+
   it('publishes OpenAPI request, filter, response, and authorization contracts', () => {
     const document = SwaggerModule.createDocument(app, new DocumentBuilder().addBearerAuth().build());
     const path = document.paths['/organizations/{orgId}/projects/{projectId}/tasks'];
