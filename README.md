@@ -1,30 +1,89 @@
 # TaskFlow AI
 
-TaskFlow AI is a TypeScript monorepo with a React + Vite web app in `apps/web`
-and a NestJS API and worker in `apps/api`. PostgreSQL stores application and AI job data. Redis runs the BullMQ queue.
+TaskFlow AI is a project and task management app for teams. Each organization manages its own members and work. Team members can collaborate on a live Kanban board and review AI-generated task drafts before adding them to a project.
+
+[Demo and portfolio notes](docs/portfolio.md) · [Deployment and recovery runbook](docs/release.md)
+
+## Implemented features
+
+- Email verification, password reset, short-lived access tokens, and rotating refresh sessions.
+- Organization roles, email invitations, workspaces, and teams. Project, task, and analytics requests are scoped to the organization.
+- Projects and tasks with assignees, subtasks, priorities, labels, deadlines, and a Kanban board with drag-and-drop and keyboard moves.
+- Task comments, mentions, notifications, and an activity feed. Authorized browser sessions receive live board updates over Socket.IO.
+- Queued AI task drafts and project insights. Users can edit and approve drafts before any tasks are created.
+- Workload and progress reports, plus plan limits for projects, active members, and daily AI usage.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    Web["React + Vite frontend"]
+    API["NestJS REST API"]
+    Socket["Socket.IO gateway in NestJS"]
+    PG[("PostgreSQL")]
+    Redis[("Redis · BullMQ queue")]
+    Worker["NestJS · BullMQ worker"]
+    Gemini["Gemini API"]
+
+    Web <-->|REST and job polling| API
+    Web <-->|Authorized subscriptions| Socket
+    API -->|Tenant data and job reservations| PG
+    PG -->|Committed change signals| Socket
+    API -->|Job IDs| Redis
+    Redis -->|Job delivery and retries| Worker
+    Worker <-->|Claim, authorize, and store results| PG
+    Worker <-->|Structured generation| Gemini
+```
 
 ## Prerequisites
 
 - Node.js 22 or later and npm
-- Docker Compose
+- Docker with the Compose plugin, or reachable PostgreSQL and Redis instances
+- An SMTP test mailbox for interactive registration and invitations
+- A Gemini key for real AI requests. The [local demo](docs/portfolio.md) supplies fake AI and email adapters.
 
 ## Local setup
 
-From the repository root, copy the environment template and fill in its auth settings before starting the app. Generate `AUTH_JWT_SECRET` with `openssl rand -hex 32`. Set `AUTH_SMTP_URL` and `AUTH_MAIL_FROM` to enable email delivery.
+Run from the repository root. Keep an existing `.env` if you already have a local setup.
 
 ```sh
-cp .env.example .env
+test -f .env || cp .env.example .env
+openssl rand -hex 32
 npm ci
 npm run db:up
+```
+
+Put the generated secret in `AUTH_JWT_SECRET` and configure `AUTH_SMTP_URL` and `AUTH_MAIL_FROM` for your test mailbox. Wait for `docker compose ps` to show PostgreSQL and Redis healthy. Then migrate and start the services.
+
+```sh
 npm run db:migrate
 npm run dev
 ```
 
-Run the development command from the repository root. It starts the Vite app, NestJS API, and AI worker. Compose starts PostgreSQL on port `5434` and Redis on port `6379` by default. Update the corresponding port and connection URL together if you change either. The API and worker must use the same PostgreSQL database, `REDIS_URL`, and `AI_QUEUE_PREFIX`.
+Open <http://localhost:5173>. The API listens on <http://localhost:3000> and serves OpenAPI at <http://localhost:3000/docs>. Compose exposes PostgreSQL on port 5434 and Redis on port 6379. Update the connection URL alongside any port change. If Vite selects another port because 5173 is occupied, set `FRONTEND_ORIGIN` to the URL Vite prints and restart the API.
 
-The frontend is available at <http://localhost:5173> and OpenAPI at <http://localhost:3000/docs>. For a built deployment, run `node dist/main.js` and `npm run start:worker` from `apps/api` as separate processes after applying migrations. Use a persistent Redis instance with eviction disabled.
+`npm run dev` starts all three application processes. To run them separately, first build the API with `npm run build -w @taskflow/api`, then start each command from the repository root in its own terminal.
 
-`npm run db:down` stops PostgreSQL and Redis. Use `docker compose down --volumes` to also remove local persisted data.
+| Process | Command |
+| --- | --- |
+| React frontend | `npm run dev -w @taskflow/web` |
+| NestJS API | `npm run dev -w @taskflow/api` |
+| AI worker | `npm run dev:worker` |
+
+Run the Prisma migration command once per target database before startup. The [demo seed command](docs/portfolio.md#seed-and-record-the-local-demo) creates synthetic accounts, memberships, projects, and tasks through the app on a disposable database. Normal local startup begins with an empty database. Use `npm run db:down` to stop the Compose services.
+
+## Environment variables
+
+Set values in the root [environment template](.env.example) copied to `.env`. The API and worker share the database, Redis connection, and queue prefix. Keep credentials out of Git and the frontend bundle.
+
+| Variables | Purpose |
+| --- | --- |
+| `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `POSTGRES_PORT`, `REDIS_PORT` | Local Compose configuration |
+| `DATABASE_URL`, `REDIS_URL`, `AI_QUEUE_PREFIX` | Shared application database and queue configuration |
+| `PORT`, `FRONTEND_ORIGIN`, `VITE_API_URL` | API port, exact allowed frontend origin, and public browser API origin |
+| `AUTH_JWT_SECRET`, `AUTH_SMTP_URL`, `AUTH_MAIL_FROM` | Local token signing and email delivery |
+| `GEMINI_API_KEY`, `GEMINI_MODEL`, `AI_TIMEOUT_MS`, `AI_DAILY_LIMIT` | Server-side Gemini configuration and optional plan quota ceiling |
+| `REALTIME_DATABASE_URL`, `SENTRY_DSN` | Optional direct PostgreSQL connection for realtime and backend error reporting |
 
 ## Verify connectivity
 

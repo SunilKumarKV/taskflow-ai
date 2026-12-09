@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 
-test('release smoke: auth, invitations, tenant isolation, board persistence and queued AI approval', async ({ page, request, browser }) => {
+test('release smoke: auth, invitations, tenant isolation, board persistence and queued AI approval', async ({ page, request, browser }, testInfo) => {
   const suffix = randomUUID().slice(0, 8);
   const email = `workflow-${suffix}@example.test`;
   const teammate = `teammate-${suffix}@example.test`;
@@ -42,11 +42,16 @@ test('release smoke: auth, invitations, tenant isolation, board persistence and 
   await page.getByRole('button', { name: 'Send invitation' }).click();
   const invitation = await emailCode(teammate, 'Join a TaskFlow AI organization');
 
-  const recipient = await browser.newPage();
+  const recipient = await browser.newPage(process.env.PORTFOLIO_VIDEO === '1' ? {
+    recordVideo: { dir: testInfo.outputPath('teammate') },
+  } : {});
+  let teammateReceivedMove = false;
   const subscribed = new Promise<void>((resolve) => {
     recipient.on('websocket', (connection) => {
       connection.on('framereceived', ({ payload }) => {
-        if (typeof payload === 'string' && /^43[0-9]+\[\{"ok":true\}\]$/.test(payload)) resolve();
+        if (typeof payload !== 'string') return;
+        if (payload.includes('"project:changed"') && payload.includes('"TASK_MOVED"')) teammateReceivedMove = true;
+        if (/^43[0-9]+\[\{"ok":true\}\]$/.test(payload)) resolve();
       });
     });
   });
@@ -104,6 +109,11 @@ test('release smoke: auth, invitations, tenant isolation, board persistence and 
   await expect(page.getByText('commented on the task', { exact: false })).toBeVisible();
   await page.getByRole('link', { name: 'Back to board' }).click();
 
+  await recipient.getByRole('link', { name: 'Back to board' }).click();
+  const teammateTodo = recipient.getByRole('region', { name: 'To do' });
+  const teammateInProgress = recipient.getByRole('region', { name: 'In progress' });
+  await expect(teammateTodo.getByRole('link', { name: title })).toBeVisible();
+
   const move = todo.getByRole('button', { name: 'Move ' + title });
   await move.focus();
   await move.press('Enter');
@@ -114,6 +124,9 @@ test('release smoke: auth, invitations, tenant isolation, board persistence and 
   await confirm.press('Enter');
   await expect(inProgress.getByRole('link', { name: title })).toBeVisible();
   await expect(page.getByText(title + ' moved to In progress.')).toHaveCount(1);
+  await expect.poll(() => teammateReceivedMove).toBe(true);
+  await expect(teammateInProgress.getByRole('link', { name: title })).toBeVisible();
+  await expect(teammateTodo.getByRole('link', { name: title })).toHaveCount(0);
 
   await expect(inProgress.getByRole('button', { name: 'Move ' + title })).toBeEnabled();
   await inProgress.locator('article').dragTo(done);

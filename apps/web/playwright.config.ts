@@ -18,6 +18,7 @@ const serviceEnv = {
   DATABASE_URL: databaseUrl,
   REDIS_URL: redisUrl,
   REALTIME_DATABASE_URL: '',
+  AI_DAILY_LIMIT: '',
   AI_QUEUE_PREFIX: 'e2e-' + randomBytes(8).toString('hex'),
   SENTRY_DSN: '',
 };
@@ -26,7 +27,10 @@ export default defineConfig({
   testDir: './e2e',
   workers: 1,
   timeout: 60_000,
-  use: { baseURL: frontend, actionTimeout: 8_000, trace: 'retain-on-failure' },
+  use: {
+    baseURL: frontend, actionTimeout: 8_000, trace: 'retain-on-failure',
+    video: process.env.PORTFOLIO_VIDEO === '1' ? 'on' : 'off',
+  },
   projects: [{ name: 'chromium', use: devices['Desktop Chrome'] }],
   webServer: [
     { command: 'node e2e/mailbox.mjs', url: 'http://127.0.0.1:4080/health' },
