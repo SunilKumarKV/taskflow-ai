@@ -53,6 +53,7 @@ integration('projects and tasks HTTP lifecycle (PostgreSQL)', () => {
     const [org, outsideOrg] = await Promise.all([
       db.organization.create({ data: {
         name: 'Project test organization',
+        plan: 'PRO',
         members: { create: [
           { userId: owner.id, role: OrganizationRole.OWNER },
           { userId: admin.id, role: OrganizationRole.ADMIN },

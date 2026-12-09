@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ObservabilityModule } from '../observability/observability.module';
 import { PrismaModule } from '../prisma.module';
+import { EntitlementsModule } from '../billing/entitlements.module';
 import { AuthModule } from '../auth/auth.module';
 import { OrganizationsModule } from '../organizations/organizations.module';
 import { AiJobProcessor } from './ai/ai-job.processor';
@@ -18,7 +19,7 @@ import { ProjectsController } from './projects.controller';
 import { ProjectsService } from './projects.service';
 
 @Module({
-  imports: [AuthModule, OrganizationsModule, PrismaModule, ObservabilityModule],
+  imports: [AuthModule, OrganizationsModule, PrismaModule, ObservabilityModule, EntitlementsModule],
   controllers: [ProjectsController, CollaborationController, AiTasksController, ProjectInsightsController, AiJobsController],
   providers: [
     ProjectsService, CollaborationService, AiJobProcessor, AiRequestsService, AiTasksService, ProjectInsightsService,
