@@ -8,7 +8,7 @@ import {
 import { ThrottlerGuard } from '@nestjs/throttler';
 import { ActorId, OrganizationAccessGuard } from '../organizations/organization-access.guard';
 import {
-  CreateProject, CreateTask, LabelPage, LabelPath, LabelResponse, OrganizationPath, PageQuery, ProjectPage,
+  BoardResponse, CreateProject, CreateTask, LabelPage, LabelPath, LabelResponse, MoveTask, MoveTaskResponse, OrganizationPath, PageQuery, ProjectPage,
   ProjectPath, ProjectQuery, ProjectResponse, TaskPage, TaskPath, TaskQuery, TaskResponse, UpdateProject,
   UpdateTask, WriteLabel,
 } from './project.dto';
@@ -58,6 +58,22 @@ export class ProjectsController {
   @ApiNoContentResponse()
   deleteProject(@ActorId() actor: string, @Param() path: ProjectPath) {
     return this.projects.deleteProject(actor, path);
+  }
+
+  @Get(':projectId/board')
+  @ApiOperation({ summary: 'Read all task columns in board order' })
+  @ApiOkResponse({ type: BoardResponse })
+  getBoard(@ActorId() actor: string, @Param() path: ProjectPath) {
+    return this.projects.getBoard(actor, path);
+  }
+
+  @Post(':projectId/tasks/:taskId/move')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Move a task to a column and position' })
+  @ApiConflictResponse({ description: 'The board changed. Reload it before retrying the move.' })
+  @ApiOkResponse({ type: MoveTaskResponse })
+  moveTask(@ActorId() actor: string, @Param() path: TaskPath, @Body() input: MoveTask) {
+    return this.projects.moveTask(actor, path, input);
   }
 
   @Post(':projectId/tasks')

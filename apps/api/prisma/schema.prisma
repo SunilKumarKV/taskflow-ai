@@ -143,6 +143,7 @@ enum TaskPriority {
 }
 
 model Project {
+  boardVersion   Int            @default(0)
   id             String         @id @default(uuid())
   organizationId String
   name           String
@@ -166,6 +167,7 @@ model Task {
   description    String?
   deadline       DateTime?      @db.Timestamptz(3)
   status         TaskStatus     @default(TODO)
+  position       Int
   priority       TaskPriority   @default(MEDIUM)
   createdAt      DateTime       @default(now())
   updatedAt      DateTime       @updatedAt
@@ -176,6 +178,7 @@ model Task {
   labels         TaskLabel[]
 
   @@unique([organizationId, projectId, id])
+  @@unique([organizationId, projectId, status, position])
   @@index([organizationId, projectId, createdAt, id])
   @@index([organizationId, projectId, parentId])
   @@index([organizationId, projectId, status, createdAt, id])
