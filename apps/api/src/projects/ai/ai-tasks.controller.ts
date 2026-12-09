@@ -1,6 +1,8 @@
-import { Body, Controller, Get, Param, Post, Query, UseGuards, UsePipes, ValidationPipe } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, Post, Query, Req, UseGuards, UsePipes, ValidationPipe } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { ThrottlerGuard } from '@nestjs/throttler';
+import type { Request } from 'express';
+import { requestId } from '../../observability/telemetry';
 import { ActorId, OrganizationAccessGuard } from '../../organizations/organization-access.guard';
 import { PageQuery, ProjectPath } from '../project.dto';
 import { AiRequestPath, ApproveTaskDrafts, GenerateTaskDrafts } from './ai-tasks.dto';
@@ -15,9 +17,10 @@ export class AiTasksController {
   constructor(private readonly ai: AiTasksService) {}
 
   @Post()
-  @ApiOperation({ summary: 'Generate a temporary preview of suggested tasks' })
-  generate(@ActorId() actor: string, @Param() path: ProjectPath, @Body() input: GenerateTaskDrafts) {
-    return this.ai.generate(actor, path, input.description);
+  @HttpCode(202)
+  @ApiOperation({ summary: 'Queue a temporary preview of suggested tasks' })
+  generate(@ActorId() actor: string, @Param() path: ProjectPath, @Body() input: GenerateTaskDrafts, @Req() request: Request) {
+    return this.ai.generate(actor, path, input.description, requestId(request));
   }
 
   @Get()

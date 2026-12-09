@@ -157,21 +157,32 @@ test('register, verify, create a task, and move it on the board', async ({ page,
   await expect(page.getByRole('heading', { name: 'Current progress' })).toBeVisible();
 
   let bearer = '';
+  const jobId = randomUUID();
+  let polls = 0;
+  let facts: object;
+  const cors = { 'Access-Control-Allow-Origin': 'http://localhost:4173', 'Access-Control-Allow-Credentials': 'true' };
   await page.route('**/ai/insights', async (route) => {
     if (route.request().method() !== 'POST') return route.continue();
     bearer = route.request().headers().authorization;
-    const facts = await route.fetch({ method: 'GET' });
+    facts = await (await route.fetch({ method: 'GET' })).json();
+    await route.fulfill({ status: 202, headers: cors, json: { jobId, state: 'queued' } });
+  });
+  await page.route('**/ai/jobs/' + jobId, async (route) => {
+    const state = ['queued', 'running', 'completed'][Math.min(polls++, 2)];
     await route.fulfill({
-      response: facts,
-      json: {
-        ...await facts.json(),
-        report: { summary: 'Launch tasks are complete.', progress: 'The checklist has been reviewed.',
-          suggestedPriorities: [], potentialDelays: [] },
-        taskReferences: [],
-      },
+      status: 200, headers: cors,
+      json: state === 'completed' ? {
+        jobId, state, result: {
+          ...facts, report: { summary: 'Launch tasks are complete.', progress: 'The checklist has been reviewed.',
+            suggestedPriorities: [], potentialDelays: [] },
+          taskReferences: [],
+        },
+      } : { jobId, state },
     });
   });
   await page.getByRole('button', { name: 'Generate report' }).click();
+  await expect(page.getByText('Report queued…', { exact: true })).toBeVisible();
+  await expect(page.getByText('Generating a report…', { exact: true })).toBeVisible();
   await expect(page.getByText('Launch tasks are complete.', { exact: true })).toBeVisible();
   expect((await request.patch(taskApi, {
     headers: { Authorization: bearer }, data: { status: 'TODO' },

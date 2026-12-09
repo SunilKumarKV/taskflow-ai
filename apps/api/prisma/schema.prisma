@@ -295,6 +295,7 @@ model InAppNotification {
 
 enum AiTaskStatus {
   PENDING
+  RUNNING
   SUCCEEDED
   INVALID_OUTPUT
   PROVIDER_FAILED
@@ -308,19 +309,33 @@ enum AiRequestKind {
 }
 
 model AiTaskRequest {
-  id             String        @id @default(uuid())
-  organizationId String
-  projectId      String
-  actorId        String
-  kind           AiRequestKind @default(TASK_DRAFTS)
-  status         AiTaskStatus  @default(PENDING)
-  draftCount     Int?
-  approvedCount  Int?
-  createdAt      DateTime      @default(now())
-  completedAt    DateTime?
-  approvedAt     DateTime?
-  organization   Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  id              String        @id @default(uuid())
+  organizationId  String
+  projectId       String
+  actorId         String
+  kind            AiRequestKind @default(TASK_DRAFTS)
+  status          AiTaskStatus  @default(PENDING)
+  correlationId   String?
+  jobInput        String?
+  jobError        String?
+  jobResult       Json?
+  jobExpiresAt    DateTime?
+  resultExpiresAt DateTime?
+  availableAt     DateTime?
+  leaseUntil      DateTime?
+  claimToken      String?
+  attempts        Int           @default(0)
+  draftCount      Int?
+  approvedCount   Int?
+  createdAt       DateTime      @default(now())
+  completedAt     DateTime?
+  approvedAt      DateTime?
+  organization    Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 
+  @@index([status, availableAt])
+  @@index([status, leaseUntil])
+  @@index([jobExpiresAt])
+  @@index([resultExpiresAt])
   @@index([organizationId, createdAt])
   @@index([organizationId, projectId, createdAt, id])
 }

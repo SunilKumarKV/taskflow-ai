@@ -7,13 +7,14 @@
   ],
   "scripts": {
     "postinstall": "npm run prisma:generate --workspace @taskflow/api",
-    "dev": "concurrently --kill-others-on-fail \"npm run dev --workspace @taskflow/api\" \"npm run dev --workspace @taskflow/web\"",
+    "dev": "npm run build --workspace @taskflow/api && concurrently --kill-others-on-fail \"npm run dev --workspace @taskflow/api\" \"npm run dev:worker\" \"npm run dev --workspace @taskflow/web\"",
     "build": "npm run build --workspaces --if-present",
     "lint": "eslint apps --max-warnings=0",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "test": "npm run test --workspace @taskflow/api",
-    "db:up": "docker compose up -d db",
-    "db:down": "docker compose down"
+    "db:up": "docker compose up -d db redis",
+    "db:down": "docker compose down",
+    "dev:worker": "npm exec --workspace @taskflow/api -- node --watch dist/worker.js"
   },
   "devDependencies": {
     "@eslint/js": "^9.17.0",

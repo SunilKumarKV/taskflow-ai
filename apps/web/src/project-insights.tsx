@@ -1,7 +1,8 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Sparkles } from 'lucide-react';
 import { Link, useParams } from 'react-router-dom';
 import { api, orgKey, type Priority, projectPath, type Status, statusNames } from './api';
+import { useAiJob } from './ai-job';
 import { useOrg } from './organization-context';
 import { Empty, ErrorNotice, Loading } from './ui';
 
@@ -47,12 +48,12 @@ function ProjectInsights({ orgId, projectId }: { orgId: string; projectId: strin
     queryFn: ({ signal }) => api<Facts>(url, { signal }),
     refetchInterval: 30_000,
   });
-  const generate = useMutation({
-    mutationFn: () => api<InsightReport>(url, { method: 'POST' }),
-    onSettled: () => client.invalidateQueries({ queryKey }),
-  });
+  const generate = useAiJob<InsightReport, void>(
+    orgId, projectId, () => api(url, { method: 'POST' }),
+    () => client.invalidateQueries({ queryKey }),
+  );
   const metrics = facts.data?.metrics;
-  const generated = generate.data;
+  const generated = generate.result;
   const report = generated?.report;
   const stale = Boolean(generated && facts.data && generated.revision !== facts.data.revision);
   const references = new Map(generated?.taskReferences.map((task) => [task.id, task]));
@@ -63,12 +64,14 @@ function ProjectInsights({ orgId, projectId }: { orgId: string; projectId: strin
     <Link className="back-link" to={boardRoute}><ArrowLeft size={16} /> Back to board</Link>
     <div className="page-heading">
       <div><h1>Project insights</h1><p>Review AI suggestions alongside the current project data.</p></div>
-      <button className="button primary" disabled={!metrics?.total || facts.isError || generate.isPending}
-        onClick={() => generate.mutate()}><Sparkles size={17} /> {report ? 'Regenerate report' : 'Generate report'}</button>
+      <button className="button primary" disabled={!metrics?.total || facts.isError || generate.busy}
+        onClick={() => generate.submit()}><Sparkles size={17} /> {report ? 'Regenerate report' : 'Generate report'}</button>
     </div>
     <ErrorNotice error={facts.error || generate.error} />
     {facts.isPending && <Loading />}
-    {generate.isPending && <p className="muted" role="status">Generating a report…</p>}
+    {!generate.error && generate.busy && <p className="muted" role="status">
+      {generate.state === 'running' ? 'Generating a report…' : 'Report queued…'}
+    </p>}
     {metrics && !facts.isError && <>
       <section className="panel editor form-stack" aria-label="Current project metrics">
         <div className="section-heading"><h2>Current progress</h2><strong>{metrics.completionPercent}% complete</strong></div>
@@ -87,6 +90,7 @@ function ProjectInsights({ orgId, projectId }: { orgId: string; projectId: strin
       {generated && report && <>
         {stale && <p className="notice error" role="status">Project data changed since this report was generated. Regenerate it for current suggestions.</p>}
         <section className="panel editor form-stack" aria-label="AI project report">
+          <p className="muted" role="status">Report ready for review.</p>
           <div className="section-heading"><h2>AI project report</h2>
             <time className="muted" dateTime={generated.asOf}>{dateTime.format(new Date(generated.asOf))}</time></div>
           {generated.contextTaskCount < generated.metrics.total &&

@@ -48,9 +48,18 @@ export function validateEnvironment(config: Environment): Environment {
     throw new Error('FRONTEND_ORIGIN must be an HTTP or HTTPS origin.');
   }
 
+  const redisUrl = requiredString(config.REDIS_URL ?? 'redis://127.0.0.1:6379', 'REDIS_URL');
+  try {
+    const redis = new URL(redisUrl);
+    if (!['redis:', 'rediss:'].includes(redis.protocol) || !redis.hostname) throw new Error();
+  } catch {
+    throw new Error('REDIS_URL must be a valid Redis connection URL.');
+  }
+
   return {
     ...config,
     DATABASE_URL: databaseUrl,
+    REDIS_URL: redisUrl,
     PORT: port,
     FRONTEND_ORIGIN: parsedFrontendOrigin.origin,
   };

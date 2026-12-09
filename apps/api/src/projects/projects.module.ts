@@ -1,7 +1,10 @@
 import { Module } from '@nestjs/common';
+import { ObservabilityModule } from '../observability/observability.module';
 import { PrismaModule } from '../prisma.module';
 import { AuthModule } from '../auth/auth.module';
 import { OrganizationsModule } from '../organizations/organizations.module';
+import { AiJobProcessor } from './ai/ai-job.processor';
+import { AiJobsController } from './ai/ai-jobs.controller';
 import { AiProvider } from './ai/ai-provider';
 import { AiRequestsService } from './ai/ai-requests.service';
 import { AiTasksController } from './ai/ai-tasks.controller';
@@ -15,11 +18,12 @@ import { ProjectsController } from './projects.controller';
 import { ProjectsService } from './projects.service';
 
 @Module({
-  imports: [AuthModule, OrganizationsModule, PrismaModule],
-  controllers: [ProjectsController, CollaborationController, AiTasksController, ProjectInsightsController],
+  imports: [AuthModule, OrganizationsModule, PrismaModule, ObservabilityModule],
+  controllers: [ProjectsController, CollaborationController, AiTasksController, ProjectInsightsController, AiJobsController],
   providers: [
-    ProjectsService, CollaborationService, AiRequestsService, AiTasksService, ProjectInsightsService,
+    ProjectsService, CollaborationService, AiJobProcessor, AiRequestsService, AiTasksService, ProjectInsightsService,
     { provide: AiProvider, useClass: GeminiProvider },
   ],
+  exports: [AiJobProcessor],
 })
 export class ProjectsModule {}

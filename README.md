@@ -1,7 +1,7 @@
 # TaskFlow AI
 
 TaskFlow AI is a TypeScript monorepo with a React + Vite web app in `apps/web`
-and a NestJS API in `apps/api`. The API uses Prisma to connect to PostgreSQL.
+and a NestJS API and worker in `apps/api`. PostgreSQL stores application and AI job data. Redis runs the BullMQ queue.
 
 ## Prerequisites
 
@@ -20,26 +20,20 @@ npx prisma migrate deploy --schema apps/api/prisma/schema.prisma
 npm run dev
 ```
 
-The frontend is available at <http://localhost:5173> and the API health check
-at <http://localhost:3000/health>. OpenAPI documentation is available at
-<http://localhost:3000/docs>. The web app reads the backend base URL from
-`VITE_API_URL`; the API validates `DATABASE_URL`, `PORT`, and `FRONTEND_ORIGIN`
-at startup. PostgreSQL is published on port `5434` by default; update both
-`POSTGRES_PORT` and the port in `DATABASE_URL` if you need a different port.
-Update `DATABASE_URL` if you change the sample PostgreSQL credentials.
+Run the development command from the repository root. It starts the Vite app, NestJS API, and AI worker. Compose starts PostgreSQL on port `5434` and Redis on port `6379` by default. Update the corresponding port and connection URL together if you change either. The API and worker must use the same PostgreSQL database, `REDIS_URL`, and `AI_QUEUE_PREFIX`.
 
-`npm run db:down` stops the local database. To remove its persisted data as
-well, run `docker compose down --volumes`.
+The frontend is available at <http://localhost:5173> and OpenAPI at <http://localhost:3000/docs>. For a built deployment, run `node dist/main.js` and `npm run start:worker` from `apps/api` as separate processes after applying migrations. Use a persistent Redis instance with eviction disabled.
+
+`npm run db:down` stops PostgreSQL and Redis. Use `docker compose down --volumes` to also remove local persisted data.
 
 ## Verify connectivity
 
-Check the API directly.
-
 ```sh
 curl --fail http://localhost:3000/health
+curl --fail http://localhost:3000/health/ready
 ```
 
-It should return `{"status":"ok"}`. The endpoint returns HTTP 503 while the database is unavailable.
+The first endpoint checks PostgreSQL. The second checks PostgreSQL and Redis and returns `{"status":"ok","postgres":"up","redis":"up"}`. It returns HTTP 503 and identifies which dependency is down when either check fails.
 
 ## Web workflows
 
@@ -196,13 +190,13 @@ All routes are relative to `/organizations/:orgId/projects/:projectId/ai/task-dr
 
 | Method and path | Operation |
 | --- | --- |
-| POST `/` | Generate a preview from a `description` of 1 to 4,000 characters |
+| POST `/` | Queue a preview from a `description` of 1 to 4,000 characters |
 | GET `/` | List request metadata with `limit` and `offset` |
 | POST `/:requestId/approve` | Save a nonempty selection of edited `drafts` |
 
-The draft schema allows up to ten items with `title`, `description`, and `priority`. The server validates both Gemini output and edits submitted for approval. Generation responds with HTTP 429 and a reset timestamp when quota is exhausted, 503 when it is unconfigured, 504 on timeout, or 502 for a provider error or invalid output.
+The draft schema allows up to ten items with `title`, `description`, and `priority`. The server validates both Gemini output and edits submitted for approval. Submission returns HTTP 429 and a reset timestamp when quota is exhausted, or 503 when the provider is unconfigured. Worker failures appear in the job status response.
 
-Task-draft generation sends the supplied description to Gemini. Leave out confidential information. TaskFlow stores request IDs, scope, actor IDs, timestamps, counts, and status. Prompt text and unapproved drafts stay out of the database. Reloading the preview page discards unsaved drafts.
+Task-draft generation sends the supplied description to Gemini. Leave out confidential information. The unsaved edits in the preview are local to the page.
 
 ### AI project insights
 
@@ -212,7 +206,17 @@ Open **Project insights** from the board. The API calculates status totals, comp
 
 The model receives the project's name and description, the calculated metrics, and up to 50 task entries with IDs, titles, status, priority, and deadline. Open tasks with nearer deadlines are included first. Suggestions and flags must reference open tasks from that input. The UI links each suggestion to its task. Task changes go through the existing authorized task editor.
 
-Generation returns HTTP 409 if project data or overdue state changes before the report completes. The page marks an already displayed report as stale when its revision differs from current project data. Reports are held in the browser and discarded on reload. The database stores request metadata only.
+A job fails with a stale-report message if project data or overdue state changes before the report completes. The page marks an already displayed report as stale when its revision differs from current project data. Empty projects return a completed response with zero metrics immediately and use no quota.
+
+### AI job processing and observability
+
+Both generation endpoints return HTTP 202 with `{ "jobId": "...", "state": "queued" }` for queued work. Poll `GET /organizations/:orgId/projects/:projectId/ai/jobs/:jobId` for `queued`, `running`, `completed`, or `failed`. The caller must have current project access and must be the requester. Completed responses include `result`. Failed responses include a safe error message. For draft jobs, the job ID is also the draft approval request ID.
+
+The API reserves quota and records the job in one PostgreSQL transaction. The worker forwards the job ID to BullMQ and retries transient failures up to three total attempts with exponential backoff. A database claim and conditional completion protect against duplicate processing and retries use the original quota reservation. The worker checks project access before calling Gemini and again before saving a result.
+
+Redis carries only job IDs. PostgreSQL temporarily holds draft input until the job finishes or expires after 15 minutes. Generated previews and reports are available for 24 hours. A running worker clears expired payloads. Request metadata remains available for history and quota accounting.
+
+Set `SENTRY_DSN` on the API and worker to report operational failures. JSON logs and Sentry events include allowlisted error codes and request and job IDs. They omit provider error text, credentials, prompts, project descriptions, and generated results. API responses include an `X-Request-Id` header for correlation.
 
 ## Verification
 
@@ -230,6 +234,8 @@ The auth, organization, and project integration suites use a test email adapter 
 provides the database and applies migrations. To run it locally, apply the Prisma migrations
 to a disposable PostgreSQL database, then run `AUTH_TEST_DATABASE_URL=<connection-url> npm test`.
 The integration suites are skipped when that variable is unset.
+
+Set `AI_TEST_REDIS_URL` and `AUTH_TEST_DATABASE_URL` to disposable services to exercise the real BullMQ integration with a fake AI provider. CI sets both variables.
 
 The Playwright workflow uses the real frontend, NestJS API, PostgreSQL, and a local SMTP mailbox. Apply migrations to a disposable database, then run the following commands. CI provisions this database automatically.
 

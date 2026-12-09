@@ -8,6 +8,7 @@ import { AddressInfo } from 'node:net';
 import { AuthMail } from '../src/auth/auth-mail';
 import { AuthService } from '../src/auth/auth.service';
 import { PrismaService } from '../src/prisma.service';
+import { AiJobProcessor } from '../src/projects/ai/ai-job.processor';
 import { AiProvider } from '../src/projects/ai/ai-provider';
 import { buildInsightSnapshot, type ProjectInsightInput } from '../src/projects/ai/project-insight.snapshot';
 import { ProjectsModule } from '../src/projects/projects.module';
@@ -130,15 +131,25 @@ integration('authorized project insights (PostgreSQL)', () => {
     });
   }
 
+  async function complete(path: string) {
+    const queued = await request(path, 'POST');
+    expect(queued.status).toBe(202);
+    const { jobId } = await queued.json() as { jobId: string };
+    expect(await app.get(AiJobProcessor).process(jobId)).toBe('done');
+    const result = await request(path.replace('/insights', '/jobs/') + jobId);
+    expect(result.status).toBe(200);
+    return result.json();
+  }
+
   it('returns deterministic metrics for an empty project without calling the model or claiming quota', async () => {
     const { insights, project } = await setup();
     expect((await request(insights, 'GET', outsider)).status).toBe(404);
     expect((await request(insights, 'POST', outsider)).status).toBe(404);
     const result = await request(insights, 'POST');
-    expect(result.status).toBe(200);
+    expect(result.status).toBe(202);
     expect(await result.json()).toMatchObject({
-      report: null, contextTaskCount: 0,
-      metrics: { total: 0, completionPercent: 0, overdueCount: 0, statusCounts: { TODO: 0, IN_PROGRESS: 0, DONE: 0 } },
+      state: 'completed', result: { report: null, contextTaskCount: 0,
+        metrics: { total: 0, completionPercent: 0, overdueCount: 0, statusCounts: { TODO: 0, IN_PROGRESS: 0, DONE: 0 } } },
     });
     expect(fake.calls).toHaveLength(0);
     expect(await db.aiTaskRequest.count({ where: { projectId: project.id } })).toBe(0);
@@ -157,9 +168,7 @@ integration('authorized project insights (PostgreSQL)', () => {
       potentialDelays: [{ taskId: todo.id, reason: 'This open task missed its deadline.' }],
     });
 
-    const response = await request(local.insights, 'POST');
-    expect(response.status).toBe(200);
-    const generated = await response.json();
+    const { result: generated } = await complete(local.insights);
     expect(generated).toMatchObject({
       metrics: { total: 2, completionPercent: 50, overdueCount: 1, overdue: [{ taskId: todo.id, deadline: due.toISOString() }] },
       report: { suggestedPriorities: [{ taskId: todo.id, priority: 'HIGH' }] },
@@ -182,13 +191,16 @@ integration('authorized project insights (PostgreSQL)', () => {
     await local.task('Local task', TaskStatus.TODO);
     const foreign = await remote.task('Foreign evidence', TaskStatus.TODO);
     fake.generate = async () => ({ ...commentary, suggestedPriorities: 'HIGH', potentialDelays: [] });
-    expect((await request(local.insights, 'POST')).status).toBe(502);
+    expect(await complete(local.insights)).toMatchObject({ state: 'failed', error: expect.stringContaining('invalid') });
     fake.generate = async () => ({
       ...commentary, suggestedPriorities: [], potentialDelays: [{ taskId: foreign.id, reason: 'Unknown to this project' }],
     });
-    expect((await request(local.insights, 'POST')).status).toBe(502);
+    expect(await complete(local.insights)).toMatchObject({ state: 'failed', error: expect.stringContaining('invalid') });
     const drafts = local.projectPath + '/ai/task-drafts';
-    expect((await request(drafts, 'POST', member, { description: 'Another request' })).status).toBe(201);
+    const queuedDraft = await request(drafts, 'POST', member, { description: 'Another request' });
+    expect(queuedDraft.status).toBe(202);
+    const { jobId } = await queuedDraft.json() as { jobId: string };
+    expect(await app.get(AiJobProcessor).process(jobId)).toBe('done');
     expect((await request(local.insights, 'POST')).status).toBe(429);
     expect(await (await request(drafts)).json()).toMatchObject({ total: 1 });
     expect(await db.aiTaskRequest.count({
@@ -206,9 +218,9 @@ integration('authorized project insights (PostgreSQL)', () => {
         potentialDelays: [],
       };
     };
-    const response = await request(local.insights, 'POST');
-    expect(response.status).toBe(409);
-    expect(await response.json()).toMatchObject({ message: 'Project data changed during generation. Generate a fresh report.' });
+    expect(await complete(local.insights)).toMatchObject({
+      state: 'failed', error: 'Project data changed during generation. Generate a fresh report.',
+    });
     expect(await db.aiTaskRequest.findFirst({ where: { projectId: local.project.id } })).toMatchObject({
       kind: AiRequestKind.PROJECT_INSIGHTS, status: AiTaskStatus.INTERRUPTED,
     });
