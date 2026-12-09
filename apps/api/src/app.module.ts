@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import { validateEnvironment } from './config/env.validation';
 import { AuthModule } from './auth/auth.module';
 import { HealthModule } from './health/health.module';
+import { OrganizationsModule } from './organizations/organizations.module';
 import { PrismaModule } from './prisma.module';
 
 @Module({
@@ -16,6 +17,7 @@ import { PrismaModule } from './prisma.module';
     PrismaModule,
     HealthModule,
     AuthModule,
+    OrganizationsModule,
   ],
 })
 export class AppModule {}

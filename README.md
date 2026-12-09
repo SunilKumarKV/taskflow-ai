@@ -66,6 +66,54 @@ Use `credentials: 'include'` and `X-CSRF-Protection: 1` on login, refresh, and l
 
 Auth routes enforce per-IP limits in each API process, and the database enforces a per-account cooldown for auth emails. For a multi-instance deployment, configure shared throttler storage and set Express proxy trust to match the deployment topology.
 
+## Organization API
+
+Send `Authorization: Bearer <accessToken>` on all organization requests. Creating an organization with a verified account makes that account its first owner. Organization membership is required for all reads and writes within an existing organization. A workspace belongs to one organization, and a team belongs to one workspace. Teams group verified members of that organization. Team membership grants no additional permissions.
+
+| Operation within an organization | Owner | Admin | Member |
+| --- | --- | --- | --- |
+| Read the organization, its members, workspaces, and teams | Yes | Yes | Yes |
+| Rename the organization | Yes | Yes | No |
+| Create, rename, or delete workspaces and teams | Yes | Yes | No |
+| Add or remove team members | Yes | Yes | No |
+| Issue, list, replace, or cancel invitations | Admin and member invitations | Member invitations | No |
+| Remove organization members | Any role, subject to the final-owner rule | Members only | No |
+| Change an organization member's role | Yes, subject to the final-owner rule | No | No |
+
+Only owners can promote an existing member to owner. Removal and demotion return HTTP 409 when the organization would lose its final verified owner. Removing an organization member also clears their team assignments.
+
+Paths in this table are relative to `/organizations`.
+
+| Method and path | Request body or result |
+| --- | --- |
+| `POST /` | `name` |
+| `GET /` | Organizations where the caller has verified membership, with their roles |
+| `GET /:orgId` | Organization, caller role, and workspaces |
+| `PATCH /:orgId` | `name` |
+| `GET /:orgId/members` | Verified organization members |
+| `PATCH /:orgId/members/:userId` | `role`, one of `OWNER`, `ADMIN`, or `MEMBER` |
+| `DELETE /:orgId/members/:userId` | Remove an organization member |
+| `POST /:orgId/workspaces` | `name` |
+| `GET /:orgId/workspaces/:workspaceId` | Workspace and its teams |
+| `PATCH /:orgId/workspaces/:workspaceId` | `name` |
+| `DELETE /:orgId/workspaces/:workspaceId` | Delete the workspace and its teams |
+| `POST /:orgId/workspaces/:workspaceId/teams` | `name` |
+| `GET /:orgId/workspaces/:workspaceId/teams/:teamId` | Team and its assigned members |
+| `PATCH /:orgId/workspaces/:workspaceId/teams/:teamId` | `name` |
+| `DELETE /:orgId/workspaces/:workspaceId/teams/:teamId` | Delete the team |
+| `PUT /:orgId/workspaces/:workspaceId/teams/:teamId/members/:userId` | Assign a verified organization member |
+| `DELETE /:orgId/workspaces/:workspaceId/teams/:teamId/members/:userId` | Remove a team assignment |
+| `POST /:orgId/invitations` | `email` and `role`, either `ADMIN` or `MEMBER` |
+| `GET /:orgId/invitations` | Active invitations visible to the caller |
+| `DELETE /:orgId/invitations/:invitationId` | Cancel an invitation |
+| `POST /invitations/accept` | `token` from the email, submitted by the intended recipient after signing in |
+
+Invitations expire after 48 hours and use the same SMTP settings as auth emails. Sending a replacement invalidates the previous code. Acceptance requires the exact verified email and an issuer who still has permission to grant the requested role. PostgreSQL stores only the digest of the code. Acceptance consumes the invitation and grants membership in a single transaction.
+
+### Platform administration
+
+Organization roles apply only within their organization. Platform administration is a separate permission boundary. Any future platform administration API requires independent platform credentials or grants, explicit authorization on its own routes and services, and audit logging for cross-organization actions. This API defines organization roles only.
+
 ## Verification
 
 ```sh
@@ -78,7 +126,7 @@ npm run build
 GitHub Actions runs lint, type-check, tests, and builds on pushes to `main` and
 pull requests.
 
-The auth integration suite uses a test email adapter and a real PostgreSQL database. CI
+The auth and organization integration suites use a test email adapter and a real PostgreSQL database. CI
 provides the database and applies migrations. To run it locally, apply the Prisma migrations
 to a disposable PostgreSQL database, then run `AUTH_TEST_DATABASE_URL=<connection-url> npm test`.
-The integration suite is skipped when that variable is unset.
+The integration suites are skipped when that variable is unset.

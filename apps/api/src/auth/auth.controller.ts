@@ -6,29 +6,11 @@ import { ConfigService } from '@nestjs/config';
 import { ApiTags } from '@nestjs/swagger';
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
+import { emailFrom, field, tokenFormat } from '../request-fields';
 import { AuthService } from './auth.service';
 
 const refreshCookie = 'taskflow_refresh';
-const tokenFormat = /^[A-Za-z0-9_-]{43}$/;
 const minute = 60_000;
-
-function field(body: unknown, name: string): string {
-  if (body && typeof body === 'object' && name in body) {
-    const value = (body as Record<string, unknown>)[name];
-    if (typeof value === 'string') {
-      return value;
-    }
-  }
-  throw new BadRequestException(`Invalid ${name}`);
-}
-
-function emailFrom(body: unknown) {
-  const email = field(body, 'email').trim().toLowerCase();
-  if (email.length > 254 || !/^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(email)) {
-    throw new BadRequestException('Invalid email');
-  }
-  return email;
-}
 
 function passwordFrom(body: unknown) {
   const password = field(body, 'password');
@@ -123,11 +105,7 @@ export class AuthController {
   @Get('me')
   @Header('Cache-Control', 'no-store')
   async me(@Req() request: Request) {
-    const authorization = request.get('authorization');
-    if (!authorization?.startsWith('Bearer ')) {
-      throw new UnauthorizedException('Missing access token');
-    }
-    return this.auth.authenticate(authorization.slice(7));
+    return this.auth.authenticateBearer(request.get('authorization'));
   }
 
   private checkCsrf(request: Request) {

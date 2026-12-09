@@ -13,7 +13,7 @@ export function digest(token: string): string {
   return createHash('sha256').update(token).digest('hex');
 }
 
-function newToken(): string {
+export function newToken(): string {
   return randomBytes(32).toString('base64url');
 }
 
@@ -145,6 +145,13 @@ export class AuthService implements OnModuleInit {
         }
       }
     });
+  }
+
+  authenticateBearer(authorization: string | undefined) {
+    if (!authorization?.startsWith('Bearer ')) {
+      throw new UnauthorizedException('Missing access token');
+    }
+    return this.authenticate(authorization.slice(7));
   }
 
   async authenticate(accessToken: string) {

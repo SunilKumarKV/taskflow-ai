@@ -8,12 +8,14 @@ datasource db {
 }
 
 model User {
-  id              String           @id @default(uuid())
-  email           String           @unique
-  passwordHash    String
-  emailVerifiedAt DateTime?
-  emailTokens     EmailToken[]
-  sessions        RefreshSession[]
+  id                String                   @id @default(uuid())
+  email             String                   @unique
+  passwordHash      String
+  emailVerifiedAt   DateTime?
+  emailTokens       EmailToken[]
+  sessions          RefreshSession[]
+  memberships       OrganizationMember[]
+  issuedInvitations OrganizationInvitation[]
 }
 
 enum EmailTokenPurpose {
@@ -49,4 +51,78 @@ model UsedRefresh {
   session   RefreshSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
 
   @@index([sessionId])
+}
+
+enum OrganizationRole {
+  OWNER
+  ADMIN
+  MEMBER
+}
+
+model Organization {
+  id          String                   @id @default(uuid())
+  name        String
+  members     OrganizationMember[]
+  workspaces  Workspace[]
+  invitations OrganizationInvitation[]
+}
+
+model OrganizationMember {
+  organizationId String
+  userId         String
+  role           OrganizationRole @default(MEMBER)
+  organization   Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user           User             @relation(fields: [userId], references: [id], onDelete: Restrict)
+  teams          TeamMember[]
+
+  @@id([organizationId, userId])
+  @@index([userId])
+}
+
+model Workspace {
+  id             String       @id @default(uuid())
+  organizationId String
+  name           String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  teams          Team[]
+
+  @@unique([organizationId, id])
+}
+
+model Team {
+  id             String       @id @default(uuid())
+  organizationId String
+  workspaceId    String
+  name           String
+  workspace      Workspace    @relation(fields: [organizationId, workspaceId], references: [organizationId, id], onDelete: Cascade)
+  members        TeamMember[]
+
+  @@unique([organizationId, id])
+  @@index([organizationId, workspaceId])
+}
+
+model TeamMember {
+  organizationId String
+  teamId         String
+  userId         String
+  team           Team               @relation(fields: [organizationId, teamId], references: [organizationId, id], onDelete: Cascade)
+  membership     OrganizationMember @relation(fields: [organizationId, userId], references: [organizationId, userId], onDelete: Cascade)
+
+  @@id([organizationId, teamId, userId])
+  @@index([organizationId, userId])
+}
+
+model OrganizationInvitation {
+  id             String           @id @default(uuid())
+  organizationId String
+  issuedById     String
+  email          String
+  role           OrganizationRole
+  digest         String           @unique
+  expiresAt      DateTime
+  organization   Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  issuedBy       User             @relation(fields: [issuedById], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, email])
+  @@index([issuedById])
 }
