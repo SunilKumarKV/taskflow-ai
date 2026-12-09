@@ -14,7 +14,8 @@
     "test": "npm run test --workspace @taskflow/api",
     "db:up": "docker compose up -d db redis",
     "db:down": "docker compose down",
-    "dev:worker": "npm exec --workspace @taskflow/api -- node --watch dist/worker.js"
+    "dev:worker": "npm exec --workspace @taskflow/api -- node --watch dist/worker.js",
+    "db:migrate": "prisma migrate deploy --schema apps/api/prisma/schema.prisma"
   },
   "devDependencies": {
     "@eslint/js": "^9.17.0",

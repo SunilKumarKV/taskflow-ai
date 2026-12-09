@@ -11,6 +11,7 @@ permissions:
 
 jobs:
   checks:
+    name: Lint, types, integration, builds and browser smoke
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -46,11 +47,19 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
-      - run: npm run lint
-      - run: npm run typecheck
-      - run: npx prisma migrate deploy --schema apps/api/prisma/schema.prisma
-      - run: npm test
-      - run: npm run build
-      - run: npx playwright install --with-deps chromium
-      - run: npm run test:e2e --workspace @taskflow/web
+      - name: Install workspace dependencies
+        run: npm ci
+      - name: Lint
+        run: npm run lint
+      - name: Type check
+        run: npm run typecheck
+      - name: Apply release migrations once to the test database
+        run: npm run db:migrate
+      - name: Run API and worker integration tests
+        run: npm test
+      - name: Build API, worker, and web
+        run: npm run build
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Browser release smoke with local SMTP and fake AI
+        run: npm run test:e2e --workspace @taskflow/web

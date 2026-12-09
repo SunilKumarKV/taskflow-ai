@@ -1,0 +1,74 @@
+services:
+  - type: web
+    name: taskflow-api
+    runtime: node
+    region: oregon
+    plan: 0.5c-512mb
+    autoDeployTrigger: "off"
+    buildCommand: npm ci --include=dev && npm run build --workspace @taskflow/api
+    preDeployCommand: npm run db:migrate
+    startCommand: npm run start:api --workspace @taskflow/api
+    healthCheckPath: /health/ready
+    envVars:
+      - fromGroup: taskflow-runtime
+      - key: DATABASE_URL
+        fromDatabase:
+          name: taskflow-postgres
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: taskflow-queue
+          property: connectionString
+      - key: AUTH_SMTP_URL
+        sync: false
+      - key: AUTH_MAIL_FROM
+        sync: false
+
+  - type: worker
+    name: taskflow-worker
+    runtime: node
+    region: oregon
+    plan: 0.5c-512mb
+    autoDeployTrigger: "off"
+    maxShutdownDelaySeconds: 90
+    buildCommand: npm ci --include=dev && npm run build --workspace @taskflow/api
+    startCommand: npm run start:worker --workspace @taskflow/api
+    envVars:
+      - fromGroup: taskflow-runtime
+      - key: DATABASE_URL
+        fromDatabase:
+          name: taskflow-postgres
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: taskflow-queue
+          property: connectionString
+
+  - type: keyvalue
+    name: taskflow-queue
+    region: oregon
+    plan: 256mb
+    ipAllowList: []
+    maxmemoryPolicy: noeviction
+    persistenceMode: journal-snapshot
+
+databases:
+  - name: taskflow-postgres
+    region: oregon
+    plan: 0.5c-1g
+    postgresMajorVersion: "16"
+    ipAllowList: []
+
+envVarGroups:
+  - name: taskflow-runtime
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "22.x"
+      - key: AUTH_JWT_SECRET
+        generateValue: true
+      - key: AI_QUEUE_PREFIX
+        value: taskflow
