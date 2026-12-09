@@ -27,6 +27,7 @@ import { AuthService } from './auth.service';
     ThrottlerModule.forRoot([{ ttl: 60_000, limit: 60 }]),
   ],
   controllers: [AuthController],
+  exports: [AuthService, AuthMail, ThrottlerModule],
   providers: [AuthService, { provide: AuthMail, useClass: SmtpAuthMail }],
 })
 export class AuthModule {}

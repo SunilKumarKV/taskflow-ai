@@ -3,12 +3,16 @@ import { ConfigService } from '@nestjs/config';
 import { EmailTokenPurpose } from '@prisma/client';
 import { createTransport, Transporter } from 'nodemailer';
 
-export interface AuthMessage {
+interface CodeEmail {
   to: string;
-  purpose: EmailTokenPurpose;
   token: string;
   expiresInMinutes: number;
 }
+
+export type AuthMessage = CodeEmail & (
+  { purpose: EmailTokenPurpose } |
+  { purpose: 'ORGANIZATION_INVITE'; organizationName: string }
+);
 
 export abstract class AuthMail {
   abstract checkConfigured(): void;
@@ -34,10 +38,14 @@ export class SmtpAuthMail implements AuthMail {
     }
   }
 
-  async send({ to, purpose, token, expiresInMinutes }: AuthMessage) {
+  async send(message: AuthMessage) {
+    const { to, purpose, token, expiresInMinutes } = message;
+    const invitation = purpose === 'ORGANIZATION_INVITE';
     const verification = purpose === EmailTokenPurpose.VERIFY;
-    const subject = verification ? 'Verify your TaskFlow AI email' : 'Reset your TaskFlow AI password';
-    const action = verification ? 'verify your email' : 'reset your password';
+    const subject = invitation ? 'Join a TaskFlow AI organization' :
+      verification ? 'Verify your TaskFlow AI email' : 'Reset your TaskFlow AI password';
+    const action = invitation ? `join ${message.organizationName} in TaskFlow AI` :
+      verification ? 'verify your email' : 'reset your password';
     await this.transport!.sendMail({
       from: this.from,
       to,
