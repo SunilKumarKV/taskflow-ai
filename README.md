@@ -202,7 +202,17 @@ All routes are relative to `/organizations/:orgId/projects/:projectId/ai/task-dr
 
 The draft schema allows up to ten items with `title`, `description`, and `priority`. The server validates both Gemini output and edits submitted for approval. Generation responds with HTTP 429 and a reset timestamp when quota is exhausted, 503 when it is unconfigured, 504 on timeout, or 502 for a provider error or invalid output.
 
-Only the supplied project description is sent to Gemini. Leave out confidential information. TaskFlow stores request IDs, scope, actor IDs, timestamps, counts, and status. Prompt text and unapproved drafts stay out of the database. Reloading the preview page discards unsaved drafts.
+Task-draft generation sends the supplied description to Gemini. Leave out confidential information. TaskFlow stores request IDs, scope, actor IDs, timestamps, counts, and status. Prompt text and unapproved drafts stay out of the database. Reloading the preview page discards unsaved drafts.
+
+### AI project insights
+
+Open **Project insights** from the board. The API calculates status totals, completion percentage, and overdue deadlines from the project's tasks. An unfinished task becomes overdue once its deadline has passed. Completed tasks never count as overdue. Empty projects return zero-valued metrics without contacting Gemini.
+
+`GET /organizations/:orgId/projects/:projectId/ai/insights` returns the metrics and a snapshot revision. `POST` on the same path generates a summary, progress commentary, suggested priority changes, and potential delay flags for verified project members. It shares the existing AI quota and timeout settings with task drafts.
+
+The model receives the project's name and description, the calculated metrics, and up to 50 task entries with IDs, titles, status, priority, and deadline. Open tasks with nearer deadlines are included first. Suggestions and flags must reference open tasks from that input. The UI links each suggestion to its task. Task changes go through the existing authorized task editor.
+
+Generation returns HTTP 409 if project data or overdue state changes before the report completes. The page marks an already displayed report as stale when its revision differs from current project data. Reports are held in the browser and discarded on reload. The database stores request metadata only.
 
 ## Verification
 

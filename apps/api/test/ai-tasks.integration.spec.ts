@@ -45,6 +45,8 @@ class FakeProvider implements AiProvider {
 
   isConfigured() { return this.available; }
 
+  async generateProjectInsights() { return undefined; }
+
   async generateTaskDrafts(_description: string, signal: AbortSignal) {
     this.calls++;
     return this.generate(signal);

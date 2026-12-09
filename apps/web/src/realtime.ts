@@ -43,7 +43,7 @@ export function useRealtime(userId: string, orgId?: string, projectId?: string) 
     function catchUp(project?: string) {
       invalidate(orgKey(orgId!, 'notifications'), orgKey(orgId!, 'members'));
       if (!project) return;
-      for (const resource of ['project', 'board', 'task', 'subtasks', 'labels', 'activity', 'comments']) {
+      for (const resource of ['project', 'board', 'task', 'subtasks', 'labels', 'activity', 'comments', 'ai-insight-facts']) {
         invalidate(orgKey(orgId!, resource, project));
       }
       invalidate(orgKey(orgId!, 'projects'));
@@ -121,11 +121,12 @@ export function useRealtime(userId: string, orgId?: string, projectId?: string) 
       if (event.action === 'TASK_COMMENTED') {
         invalidate(orgKey(orgId, 'comments', projectId, event.resourceId));
       } else if (event.action.startsWith('TASK_')) {
-        invalidate(orgKey(orgId, 'board', projectId), orgKey(orgId, 'task', projectId), orgKey(orgId, 'subtasks', projectId));
+        invalidate(orgKey(orgId, 'board', projectId), orgKey(orgId, 'task', projectId),
+          orgKey(orgId, 'subtasks', projectId), orgKey(orgId, 'ai-insight-facts', projectId));
       } else if (event.action.startsWith('LABEL_')) {
         invalidate(orgKey(orgId, 'labels', projectId), orgKey(orgId, 'board', projectId), orgKey(orgId, 'task', projectId));
       } else {
-        invalidate(orgKey(orgId, 'project', projectId), orgKey(orgId, 'projects'));
+        invalidate(orgKey(orgId, 'project', projectId), orgKey(orgId, 'projects'), orgKey(orgId, 'ai-insight-facts', projectId));
         if (event.action === 'PROJECT_DELETED') {
           invalidate(orgKey(orgId, 'board', projectId), orgKey(orgId, 'task', projectId), orgKey(orgId, 'subtasks', projectId),
             orgKey(orgId, 'comments', projectId), orgKey(orgId, 'labels', projectId));

@@ -7,6 +7,7 @@ import {
 import { type Account, api, type Membership, type Named, type Organization, orgKey, orgPath, write } from './api';
 import { AuthScreen } from './auth';
 import { AiTasksPage } from './ai-tasks';
+import { ProjectInsightsPage } from './project-insights';
 import { useSession, useSignOut } from './session';
 import { useRealtime } from './realtime';
 import type { OrgContext } from './organization-context';
@@ -147,6 +148,7 @@ export default function App() {
         <Route path="projects" element={<Projects />} />
         <Route path="projects/:projectId" element={<BoardPage />} />
         <Route path="projects/:projectId/ai" element={<AiTasksPage />} />
+        <Route path="projects/:projectId/insights" element={<ProjectInsightsPage />} />
         <Route path="projects/:projectId/activity" element={<ProjectActivity />} />
         <Route path="notifications" element={<Notifications />} />
         <Route path="projects/:projectId/tasks/:taskId" element={<TaskDetail />} />

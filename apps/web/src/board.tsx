@@ -125,6 +125,7 @@ function Kanban({ orgId, projectId }: { orgId: string; projectId: string }) {
     <div className="page-heading"><div><h1>{project.data?.name ?? 'Project board'}</h1>
       {project.data?.description && <p>{project.data.description}</p>}</div>
       <div className="actions"><Link className="button" to={route + '/ai'}><Sparkles size={17} /> Generate tasks</Link>
+        <Link className="button" to={route + '/insights'}><Sparkles size={17} /> Project insights</Link>
         <Link className="button" to={route + '/activity'}><History size={17} /> Project activity</Link>
         <button className="button primary" disabled={!lanes || move.isPending} onClick={() => setCreating('TODO')}><Plus size={18} /> New task</button></div></div>
     <ErrorNotice error={project.error || query.error} />
