@@ -43,6 +43,13 @@ test('register, verify, create a task, and move it on the board', async ({ page,
   const invitation = await emailCode(teammate, 'Join a TaskFlow AI organization');
 
   const recipient = await browser.newPage();
+  const subscribed = new Promise<void>((resolve) => {
+    recipient.on('websocket', (connection) => {
+      connection.on('framereceived', ({ payload }) => {
+        if (typeof payload === 'string' && /^43[0-9]+\[\{"ok":true\}\]$/.test(payload)) resolve();
+      });
+    });
+  });
   await recipient.goto(new URL('/sign-in', orgUrl).href);
   await recipient.getByLabel('Email address').fill(teammate);
   await recipient.getByLabel('Password').fill(password);
@@ -51,6 +58,9 @@ test('register, verify, create a task, and move it on the board', async ({ page,
   await recipient.getByLabel('Invitation code').fill(invitation);
   await recipient.getByRole('button', { name: 'Accept invitation' }).click();
   await expect(recipient.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
+  await recipient.getByRole('link', { name: 'Notifications', exact: true }).click();
+  await expect(recipient.getByText('No notifications yet')).toBeVisible();
+  await subscribed;
   await page.goto(orgUrl);
 
   await page.getByRole('button', { name: 'New workspace' }).click();
@@ -81,7 +91,6 @@ test('register, verify, create a task, and move it on the board', async ({ page,
   await page.getByRole('button', { name: 'Add mention' }).click();
   await page.getByRole('button', { name: 'Post comment' }).click();
   await expect(page.getByText('The launch checklist is ready for review.', { exact: true })).toBeVisible();
-  await recipient.getByRole('link', { name: 'Notifications', exact: true }).click();
   await expect(recipient.getByText(email + ' mentioned you', { exact: true })).toBeVisible();
   await recipient.getByRole('button', { name: 'Mark as read' }).click();
   await expect(recipient.getByText('Read', { exact: true })).toBeVisible();

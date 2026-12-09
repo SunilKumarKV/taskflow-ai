@@ -7,6 +7,7 @@ import {
 import { type Account, api, type Membership, type Named, type Organization, orgKey, orgPath, write } from './api';
 import { AuthScreen } from './auth';
 import { useSession, useSignOut } from './session';
+import { useRealtime } from './realtime';
 import type { OrgContext } from './organization-context';
 import { BoardPage, TaskDetail } from './board';
 import { Notifications, ProjectActivity } from './collaboration';
@@ -26,6 +27,8 @@ function Protected() {
 
 function Shell({ account }: { account: Account }) {
   const orgId = useMatch('/org/:orgId/*')?.params.orgId;
+  const projectId = useMatch('/org/:orgId/projects/:projectId/*')?.params.projectId;
+  useRealtime(account.id, orgId, projectId);
   const location = useLocation();
   const navigate = useNavigate();
   const [menu, setMenu] = useState(false);

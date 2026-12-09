@@ -155,23 +155,31 @@ export class AuthService implements OnModuleInit {
   }
 
   async authenticate(accessToken: string) {
-    let claims: { sub: string; sid: string };
+    return (await this.authenticateSession(accessToken)).user;
+  }
+
+  async authenticateSession(accessToken: string) {
+    let claims: { sub: string; sid: string; exp: number };
     try {
       claims = await this.jwt.verifyAsync(accessToken);
     } catch {
       throw new UnauthorizedException('Invalid access token');
     }
-    if (typeof claims.sub !== 'string' || typeof claims.sid !== 'string') {
+    if (typeof claims.sub !== 'string' || typeof claims.sid !== 'string' || typeof claims.exp !== 'number') {
       throw new UnauthorizedException('Invalid access token');
     }
     const session = await this.db.refreshSession.findFirst({
       where: { id: claims.sid, userId: claims.sub, revokedAt: null, expiresAt: { gt: new Date() } },
-      select: { user: { select: { id: true, email: true } } },
+      select: { id: true, expiresAt: true, user: { select: { id: true, email: true } } },
     });
     if (!session) {
       throw new UnauthorizedException('Invalid session');
     }
-    return session.user;
+    return {
+      user: session.user,
+      sessionId: session.id,
+      expiresAt: Math.min(session.expiresAt.getTime(), claims.exp * 1000),
+    };
   }
 
   private async issueEmailToken(user: User, purpose: EmailTokenPurpose, minutes: number) {

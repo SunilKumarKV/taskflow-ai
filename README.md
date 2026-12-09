@@ -174,6 +174,16 @@ Project activity starts when this migration is deployed. It records the actor, a
 
 In the web app, post comments and choose mentions from the task detail screen. Open **Notifications** from the organization navigation to read mentions, or **Project activity** from the board to see the change history.
 
+### Realtime subscriptions
+
+Socket.IO uses WebSocket transport on the API's `/socket.io` path. Pass the current access JWT in the handshake as `auth.token`. After connecting, emit `subscribe` with `{ orgId, projectId? }` and wait for the acknowledgement. A subscription replaces the previous scope on that socket. Verified organization membership is required for notifications, and a project subscription also requires that the project exists in that organization.
+
+`project:changed` carries the organization, project, activity action, and affected resource ID. `notifications:changed` carries the organization ID and goes only to the recipient's connections. These events tell the browser to invalidate its existing TanStack Query entries. The REST API remains the source of record data.
+
+PostgreSQL publishes change signals on commit. Rolled-back writes produce no signals. Membership removal leaves the organization rooms, and session revocation or expiry disconnects the socket. The browser reconnects with an active token, requests authorization again, and refetches its subscribed data to recover changes it missed while offline. Signals are transient and have no replay history.
+
+Apply the realtime migration before deploying, and allow WebSocket upgrades at the API proxy. Each API instance listens on PostgreSQL using a session connection. If `DATABASE_URL` uses transaction pooling, set `REALTIME_DATABASE_URL` to a direct connection to the same database.
+
 ## Verification
 
 ```sh
