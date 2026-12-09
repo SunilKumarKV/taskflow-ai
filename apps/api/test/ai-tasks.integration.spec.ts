@@ -1,10 +1,14 @@
 import { INestApplication } from '@nestjs/common';
-import { ConfigModule } from '@nestjs/config';
+import { ConfigModule, ConfigService } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
 import { AiTaskStatus, OrganizationRole, TaskPriority } from '@prisma/client';
 import { hash } from 'argon2';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { AddressInfo } from 'node:net';
+import { setTimeout as pause } from 'node:timers/promises';
+import { AiWorkerService } from '../src/jobs/ai-worker.service';
+import { Telemetry } from '../src/observability/telemetry';
+import { AiJobProcessor } from '../src/projects/ai/ai-job.processor';
 import { AuthMail } from '../src/auth/auth-mail';
 import { AuthService } from '../src/auth/auth.service';
 import { PrismaService } from '../src/prisma.service';
@@ -68,7 +72,7 @@ integration('AI task preview and approval (PostgreSQL)', () => {
     const module = await Test.createTestingModule({
       imports: [ConfigModule.forRoot({
         isGlobal: true, ignoreEnvFile: true,
-        load: [() => ({ AUTH_JWT_SECRET: randomBytes(32).toString('hex'), AI_DAILY_LIMIT: 2, AI_TIMEOUT_MS: 100 })],
+        load: [() => ({ AUTH_JWT_SECRET: randomBytes(32).toString('hex'), AI_DAILY_LIMIT: 2, AI_TIMEOUT_MS: 400 })],
       }), ProjectsModule],
     })
       .overrideProvider(PrismaService).useValue(db)
@@ -120,6 +124,17 @@ integration('AI task preview and approval (PostgreSQL)', () => {
     return request(actor, path, 'POST', { description: 'Private project context' });
   }
 
+  async function manualJob(actor: typeof owner, path: string) {
+    const response = await generate(actor, path);
+    expect(response.status).toBe(202);
+    const { jobId } = await response.json() as { jobId: string };
+    const processor = app.get(AiJobProcessor);
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (await processor.process(jobId) === 'done') break;
+    }
+    return request(actor, path.replace('/task-drafts', '/jobs/') + jobId);
+  }
+
   it('allows members to preview and atomically approve edited selections once', async () => {
     const { projectPath, created, drafts } = await project();
     expect((await generate(outsider, drafts)).status).toBe(404);
@@ -127,9 +142,9 @@ integration('AI task preview and approval (PostgreSQL)', () => {
     expect((await request(member, drafts, 'POST', { description: '  ' })).status).toBe(400);
     expect(fake.calls).toBe(0);
 
-    const generated = await generate(member, drafts);
-    expect(generated.status).toBe(201);
-    const result = await generated.json() as { requestId: string; drafts: typeof preview.drafts };
+    const generated = await manualJob(member, drafts);
+    expect(generated.status).toBe(200);
+    const { result } = await generated.json() as { result: { requestId: string; drafts: typeof preview.drafts } };
     expect(result.drafts).toEqual(preview.drafts);
     expect(await db.task.count({ where: { projectId: created.id } })).toBe(0);
 
@@ -160,7 +175,8 @@ integration('AI task preview and approval (PostgreSQL)', () => {
       total: 1, items: [{ id: result.requestId, actorId: member.id, status: 'SUCCEEDED', draftCount: 2, approvedCount: 1 }],
     });
     const stored = JSON.stringify(await db.aiTaskRequest.findUnique({ where: { id: result.requestId } }));
-    for (const text of ['Private project context', validDraft.title, 'Schedule a review']) expect(stored).not.toContain(text);
+    expect(stored).not.toContain('Private project context');
+    expect(JSON.stringify(history)).not.toContain(validDraft.title);
   });
 
   it('reserves quota across concurrent generators and across projects in the same organization', async () => {
@@ -168,21 +184,27 @@ integration('AI task preview and approval (PostgreSQL)', () => {
     const sibling = await db.project.create({ data: { organizationId: created.organizationId, name: 'Sibling' } });
     const siblingPath = `/organizations/${created.organizationId}/projects/${sibling.id}/ai/task-drafts`;
     const responses = await Promise.all([generate(owner, drafts), generate(member, siblingPath), generate(member, drafts)]);
-    expect(responses.map(({ status }) => status).sort()).toEqual([201, 201, 429]);
-    expect(fake.calls).toBe(2);
+    expect(responses.map(({ status }) => status).sort()).toEqual([202, 202, 429]);
+    expect(fake.calls).toBe(0);
     const rejected = responses.find(({ status }) => status === 429)!;
     expect(await rejected.json()).toMatchObject({ message: 'Daily AI generation limit reached', resetsAt: expect.any(String) });
     const independent = await project(false);
-    expect((await generate(outsider, independent.drafts)).status).toBe(201);
+    const independentResponse = await generate(outsider, independent.drafts);
+    expect(independentResponse.status).toBe(202);
+    const processor = app.get(AiJobProcessor);
+    for (const response of [...responses.filter(({ status }) => status === 202), independentResponse]) {
+      const { jobId } = await response.json() as { jobId: string };
+      expect(await processor.process(jobId)).toBe('done');
+    }
   });
 
   it('records invalid output, provider errors, and deadlines without exposing provider details', async () => {
     const { drafts, created } = await project();
     fake.generate = async () => ({ drafts: [{ ...validDraft, priority: 'invented' }] });
-    expect((await generate(member, drafts)).status).toBe(502);
+    expect(await (await manualJob(member, drafts)).json()).toMatchObject({ state: 'failed', error: expect.stringContaining('invalid') });
     fake.generate = async () => { throw new Error('Secret provider diagnostic'); };
-    const failure = await generate(owner, drafts);
-    expect(failure.status).toBe(502);
+    const failure = await manualJob(owner, drafts);
+    expect(failure.status).toBe(200);
     expect(await failure.text()).not.toContain('Secret provider diagnostic');
     expect((await generate(owner, drafts)).status).toBe(429);
     expect(await db.aiTaskRequest.findMany({ where: { projectId: created.id }, select: { status: true } }))
@@ -198,9 +220,93 @@ integration('AI task preview and approval (PostgreSQL)', () => {
       providedSignal = signal;
       return new Promise(() => undefined);
     };
-    expect((await generate(member, other.drafts)).status).toBe(504);
+    expect(await (await manualJob(member, other.drafts)).json()).toMatchObject({ state: 'failed', error: expect.stringContaining('timed out') });
     expect(providedSignal?.aborted).toBe(true);
     expect(await db.aiTaskRequest.findFirst({ where: { projectId: other.created.id } }))
       .toMatchObject({ status: AiTaskStatus.TIMED_OUT });
   });
+
+  const redisTest = process.env.AI_TEST_REDIS_URL ? it : it.skip;
+  redisTest('processes real BullMQ jobs with bounded retries, fencing, and scope checks', async () => {
+    const { created, drafts, projectPath } = await project();
+    const other = await project(false);
+    const processor = app.get(AiJobProcessor);
+    const worker = new AiWorkerService(new ConfigService({
+      REDIS_URL: process.env.AI_TEST_REDIS_URL, AI_QUEUE_PREFIX: 'test-' + randomUUID(),
+    }), db, processor, app.get(Telemetry));
+
+    async function reserve(path: string, actor = member) {
+      const res = await generate(actor, path);
+      expect(res.status).toBe(202);
+      return (await res.json() as { jobId: string }).jobId;
+    }
+    const statusPath = (id: string, project = projectPath) => project + '/ai/jobs/' + id;
+    async function waitFor(id: string, state: string) {
+      const limit = Date.now() + 9000;
+      do {
+        const response = await request(member, statusPath(id));
+        expect(response.status).toBe(200);
+        const body = await response.json() as { state: string };
+        if (body.state === state) return body;
+        await pause(120);
+      } while (Date.now() < limit);
+      throw new Error('Timed out waiting for AI job state ' + state);
+    }
+
+    const jobId = await reserve(drafts);
+    expect(await (await request(member, statusPath(jobId))).json()).toMatchObject({ state: 'queued' });
+    expect((await request(outsider, statusPath(jobId))).status).toBe(404);
+    expect((await request(outsider, statusPath(jobId, other.projectPath))).status).toBe(404);
+    expect((await request(owner, statusPath(jobId))).status).toBe(404);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    fake.generate = async () => {
+      if (fake.calls === 1) throw new Error('sensitive transient diagnostic');
+      await gate;
+      return preview;
+    };
+    worker.onApplicationBootstrap();
+    try {
+      // The second attempt is held open while a duplicate delivery tries to claim it.
+      for (let i = 0; i < 200 && fake.calls < 2; i++) await pause(10);
+      expect(fake.calls).toBe(2);
+      expect(await (await request(member, statusPath(jobId))).json()).toMatchObject({ state: 'running' });
+      expect(await processor.process(jobId)).toBe('done');
+      release();
+      expect(await waitFor(jobId, 'completed')).toMatchObject({
+        result: { requestId: jobId, drafts: preview.drafts },
+      });
+      expect(await processor.process(jobId)).toBe('done');
+      expect(fake.calls).toBe(2);
+      expect(await db.aiTaskRequest.findUnique({ where: { id: jobId } })).toMatchObject({
+        attempts: 2, jobInput: null, draftCount: 2, status: AiTaskStatus.SUCCEEDED,
+      });
+      expect(await db.aiTaskRequest.count({ where: { organizationId: created.organizationId } })).toBe(1);
+
+      fake.generate = async () => { throw new Error('private provider details'); };
+      const failedId = await reserve(drafts);
+      expect(await waitFor(failedId, 'failed')).toMatchObject({ error: 'AI generation failed. Please try again.' });
+      expect(await db.aiTaskRequest.findUnique({ where: { id: failedId } })).toMatchObject({
+        attempts: 3, jobInput: null, status: AiTaskStatus.PROVIDER_FAILED,
+      });
+      expect((await generate(member, drafts)).status).toBe(429);
+    } finally {
+      release();
+      await worker.onModuleDestroy();
+    }
+
+    const revoked = await project();
+    const revokedId = await reserve(revoked.drafts);
+    await db.organizationMember.delete({ where: {
+      organizationId_userId: { organizationId: revoked.created.organizationId, userId: member.id },
+    } });
+    const before = fake.calls;
+    expect(await processor.process(revokedId)).toBe('done');
+    expect(fake.calls).toBe(before);
+    expect(await db.aiTaskRequest.findUnique({ where: { id: revokedId } })).toMatchObject({
+      status: AiTaskStatus.INTERRUPTED, jobError: 'ACCESS_REVOKED', jobInput: null,
+    });
+    expect((await request(member, statusPath(revokedId, revoked.projectPath))).status).toBe(404);
+  }, 20_000);
+
 });

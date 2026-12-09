@@ -1,6 +1,8 @@
-import { Controller, Get, HttpCode, Param, Post, UseGuards, UsePipes, ValidationPipe } from '@nestjs/common';
-import { ApiBearerAuth, ApiConflictResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Controller, Get, HttpCode, Param, Post, Req, UseGuards, UsePipes, ValidationPipe } from '@nestjs/common';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { ThrottlerGuard } from '@nestjs/throttler';
+import type { Request } from 'express';
+import { requestId } from '../../observability/telemetry';
 import { ActorId, OrganizationAccessGuard } from '../../organizations/organization-access.guard';
 import { ProjectPath } from '../project.dto';
 import { ProjectInsightsService } from './project-insights.service';
@@ -20,10 +22,9 @@ export class ProjectInsightsController {
   }
 
   @Post()
-  @HttpCode(200)
-  @ApiOperation({ summary: 'Generate a project report for human review' })
-  @ApiConflictResponse({ description: 'Project data changed during generation.' })
-  generate(@ActorId() actor: string, @Param() path: ProjectPath) {
-    return this.insights.generate(actor, path);
+  @HttpCode(202)
+  @ApiOperation({ summary: 'Queue a project report for human review' })
+  generate(@ActorId() actor: string, @Param() path: ProjectPath, @Req() request: Request) {
+    return this.insights.generate(actor, path, requestId(request));
   }
 }

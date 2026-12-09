@@ -7,7 +7,8 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint src test --max-warnings=0",
     "test": "jest --runInBand",
-    "prisma:generate": "prisma generate --schema prisma/schema.prisma"
+    "prisma:generate": "prisma generate --schema prisma/schema.prisma",
+    "start:worker": "node dist/worker.js"
   },
   "dependencies": {
     "@nestjs/common": "^10.4.15",
@@ -18,10 +19,13 @@
     "@nestjs/swagger": "^7.4.2",
     "@nestjs/throttler": "^6.5.0",
     "@prisma/client": "^6.2.1",
+    "@sentry/node": "^10.78.0",
     "ajv": "^8.20.0",
     "argon2": "^0.44.0",
+    "bullmq": "^5.81.6",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.14.3",
+    "ioredis": "^5.11.1",
     "nodemailer": "^8.0.11",
     "pg": "^8.16.3",
     "reflect-metadata": "^0.2.2",

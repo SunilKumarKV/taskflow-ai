@@ -171,7 +171,8 @@ export class ProjectsService {
       const where = { id: requestId, ...scope, actorId: actor, kind: AiRequestKind.TASK_DRAFTS };
       const request = await tx.aiTaskRequest.findUnique({ where });
       if (!request) throw new NotFoundException('AI generation request not found');
-      if (request.status !== AiTaskStatus.SUCCEEDED || request.approvedAt) {
+      if (request.status !== AiTaskStatus.SUCCEEDED || request.approvedAt ||
+        (request.correlationId && (!request.resultExpiresAt || request.resultExpiresAt <= new Date()))) {
         throw new ConflictException('This request is unavailable for approval or was already approved');
       }
       if (drafts.length > (request.draftCount ?? 0)) {

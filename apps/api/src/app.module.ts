@@ -5,6 +5,7 @@ import { validateEnvironment } from './config/env.validation';
 import { AuthModule } from './auth/auth.module';
 import { HealthModule } from './health/health.module';
 import { OrganizationsModule } from './organizations/organizations.module';
+import { ObservabilityModule } from './observability/observability.module';
 import { PrismaModule } from './prisma.module';
 import { ProjectsModule } from './projects/projects.module';
 import { RealtimeModule } from './realtime/realtime.module';
@@ -18,6 +19,7 @@ import { RealtimeModule } from './realtime/realtime.module';
     }),
     PrismaModule,
     HealthModule,
+    ObservabilityModule,
     AuthModule,
     OrganizationsModule,
     ProjectsModule,

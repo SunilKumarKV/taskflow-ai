@@ -3,6 +3,7 @@ import { ArrowLeft, Check, Sparkles } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api, boardKey, orgKey, type Page, type Priority, type Project, projectPath, write } from './api';
+import { useAiJob } from './ai-job';
 import { useOrg } from './organization-context';
 import { Empty, ErrorNotice, Loading } from './ui';
 
@@ -18,7 +19,7 @@ type HistoryItem = {
 };
 
 const historyStatus = {
-  PENDING: 'Generating', SUCCEEDED: 'Preview ready', INVALID_OUTPUT: 'Invalid drafts',
+  PENDING: 'Queued', RUNNING: 'Running', SUCCEEDED: 'Preview ready', INVALID_OUTPUT: 'Invalid drafts',
   PROVIDER_FAILED: 'Provider failed', TIMED_OUT: 'Timed out', INTERRUPTED: 'Interrupted',
 };
 const priorityOptions: Priority[] = ['LOW', 'MEDIUM', 'HIGH', 'URGENT'];
@@ -40,7 +41,8 @@ function AiTasks({ orgId, projectId }: { orgId: string; projectId: string }) {
   const historyKey = orgKey(orgId, 'ai-task-history', projectId);
   const [offset, setOffset] = useState(0);
   const [description, setDescription] = useState<string>();
-  const [preview, setPreview] = useState<{ requestId: string; drafts: EditableDraft[] }>();
+  const [edited, setEdited] = useState<{ requestId: string; drafts: EditableDraft[] }>();
+  const [savedRequestId, setSavedRequestId] = useState<string>();
   const project = useQuery({
     queryKey: orgKey(orgId, 'project', projectId),
     queryFn: ({ signal }) => api<Project>(projectUrl, { signal }),
@@ -49,23 +51,25 @@ function AiTasks({ orgId, projectId }: { orgId: string; projectId: string }) {
     queryKey: [...historyKey, offset],
     queryFn: ({ signal }) => api<Page<HistoryItem>>(`${path}?limit=${pageSize}&offset=${offset}`, { signal }),
     enabled: project.isSuccess,
-    refetchInterval: (query) => query.state.data?.items.some(({ status }) => status === 'PENDING') ? 5000 : false,
+    refetchInterval: (query) => query.state.data?.items.some(({ status }) => status === 'PENDING' || status === 'RUNNING') ? 5000 : false,
   });
-  const generate = useMutation({
-    mutationFn: (description: string) => write<Preview>(path, { description }),
-    onSuccess: ({ requestId, drafts }) => setPreview({
-      requestId, drafts: drafts.map((draft) => ({ ...draft, selected: true })),
-    }),
-    onSettled: async () => {
+  const generate = useAiJob<Preview, string>(
+    orgId, projectId, (description) => write(path, { description }),
+    async () => {
       setOffset(0);
       await client.invalidateQueries({ queryKey: historyKey });
     },
-  });
+  );
+  const result = generate.result;
+  const preview = result && result.requestId !== savedRequestId ?
+    edited?.requestId === result.requestId ? edited :
+      { requestId: result.requestId, drafts: result.drafts.map((draft) => ({ ...draft, selected: true })) } :
+    undefined;
   const save = useMutation({
     mutationFn: ({ requestId, drafts }: Preview) =>
       write<{ tasks: { id: string }[] }>(`${path}/${requestId}/approve`, { drafts }),
-    onSuccess: async () => {
-      setPreview(undefined);
+    onSuccess: async (_result, { requestId }) => {
+      setSavedRequestId(requestId);
       await Promise.all([
         client.invalidateQueries({ queryKey: historyKey }),
         client.invalidateQueries({ queryKey: boardKey(orgId, projectId) }),
@@ -75,12 +79,13 @@ function AiTasks({ orgId, projectId }: { orgId: string; projectId: string }) {
   });
   const text = description ?? (project.data?.description ?? '').slice(0, 4000);
   const selected = preview?.drafts.filter(({ selected }) => selected) ?? [];
-  const busy = generate.isPending || save.isPending;
+  const busy = generate.busy || save.isPending;
 
   function updateDraft(index: number, changes: Partial<EditableDraft>) {
-    setPreview((current) => current && {
-      ...current,
-      drafts: current.drafts.map((draft, draftIndex) => draftIndex === index ? { ...draft, ...changes } : draft),
+    if (!preview) return;
+    setEdited({
+      ...preview,
+      drafts: preview.drafts.map((draft, draftIndex) => draftIndex === index ? { ...draft, ...changes } : draft),
     });
   }
 
@@ -88,7 +93,8 @@ function AiTasks({ orgId, projectId }: { orgId: string; projectId: string }) {
     event.preventDefault();
     if (busy || !text.trim()) return;
     save.reset();
-    generate.mutate(text.trim());
+    setEdited(undefined);
+    generate.submit(text.trim());
   }
 
   function approve(event: FormEvent<HTMLFormElement>) {
@@ -111,10 +117,13 @@ function AiTasks({ orgId, projectId }: { orgId: string; projectId: string }) {
           onChange={({ target }) => setDescription(target.value)} />
           <small>This description is sent to Gemini. Leave out confidential information.</small></label>
         <ErrorNotice error={generate.error} />
-        {generate.isPending && <p className="muted" role="status">Generating task drafts…</p>}
+        {!generate.error && generate.busy && <p className="muted" role="status">
+          {generate.state === 'running' ? 'Generating task drafts…' : 'Task drafts queued…'}
+        </p>}
         <div className="actions"><button className="button primary" disabled={!text.trim() || busy}><Sparkles size={17} /> Generate drafts</button></div>
       </form>
       {preview && <form className="panel editor form-stack" onSubmit={approve}>
+        <p className="muted" role="status">Drafts ready for review.</p>
         <div className="section-heading"><h2>Review drafts</h2><span className="muted">{selected.length} selected</span></div>
         {preview.drafts.map((draft, index) => <fieldset key={index} className="form-stack">
           <legend>Draft {index + 1}</legend>

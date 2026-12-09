@@ -24,7 +24,12 @@ async function send<T>(path: string, options: RequestInit = {}): Promise<T> {
     throw new ApiError(response.status, Array.isArray(error.message) ? error.message.join('. ') :
       error.message || `Request failed (${response.status})`);
   }
-  return response.status === 204 || response.status === 202 ? undefined as T : response.json();
+  if (response.status === 204) return undefined as T;
+  if (response.status === 202) {
+    const body = await response.text();
+    return body ? JSON.parse(body) as T : undefined as T;
+  }
+  return response.json();
 }
 
 export function publicPost<T>(path: string, body?: object) {
