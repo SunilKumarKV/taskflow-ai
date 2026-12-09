@@ -61,13 +61,14 @@ enum OrganizationRole {
 }
 
 model Organization {
-  id          String                   @id @default(uuid())
-  name        String
-  members     OrganizationMember[]
-  workspaces  Workspace[]
-  invitations OrganizationInvitation[]
-  projects    Project[]
-  activity    ProjectActivity[]
+  id             String                   @id @default(uuid())
+  name           String
+  members        OrganizationMember[]
+  workspaces     Workspace[]
+  invitations    OrganizationInvitation[]
+  projects       Project[]
+  activity       ProjectActivity[]
+  aiTaskRequests AiTaskRequest[]
 }
 
 model OrganizationMember {
@@ -290,4 +291,30 @@ model InAppNotification {
   @@index([organizationId, recipientId, createdAt, id])
   @@index([organizationId, recipientId, readAt])
   @@index([organizationId, commentId])
+}
+
+enum AiTaskStatus {
+  PENDING
+  SUCCEEDED
+  INVALID_OUTPUT
+  PROVIDER_FAILED
+  TIMED_OUT
+  INTERRUPTED
+}
+
+model AiTaskRequest {
+  id             String       @id @default(uuid())
+  organizationId String
+  projectId      String
+  actorId        String
+  status         AiTaskStatus @default(PENDING)
+  draftCount     Int?
+  approvedCount  Int?
+  createdAt      DateTime     @default(now())
+  completedAt    DateTime?
+  approvedAt     DateTime?
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, createdAt])
+  @@index([organizationId, projectId, createdAt, id])
 }
