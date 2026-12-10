@@ -216,3 +216,5 @@ a.dashboard-row:hover { color: var(--accent); }
 .pilot-steps li + li { border-top: 1px solid var(--border); }
 .pilot-steps li > svg { color: var(--accent); flex: none; }
 .pilot-steps li > div { display: grid; gap: 3px; flex: 1; }
+
+.csv-preview-text { max-width: 22rem; min-width: 12rem; white-space: pre-wrap; overflow-wrap: anywhere; }
