@@ -68,6 +68,7 @@ function ReportTimezone({ orgId, timezone }: { orgId: string; timezone: string }
       await Promise.all([
         client.invalidateQueries({ queryKey: orgKey(orgId, 'summary') }),
         client.invalidateQueries({ queryKey: orgKey(orgId, 'weekly-report') }),
+        client.invalidateQueries({ queryKey: orgKey(orgId, 'weekly-reminder') }),
       ]);
     },
   });

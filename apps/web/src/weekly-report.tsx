@@ -3,6 +3,7 @@ import { useRef, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useAiJob } from './ai-job';
 import { ApiError, api, orgKey, type Page, projectPath, write } from './api';
+import { WeeklyReminderSettings } from './weekly-reminder';
 import { useOrg } from './organization-context';
 import { ErrorNotice, Loading } from './ui';
 
@@ -19,12 +20,12 @@ type Snapshot = HistoryItem & { text: string };
 type AiDraft = { introduction: string; revision: string };
 
 export function WeeklyReportPage() {
-  const { orgId } = useOrg();
+  const { org, orgId } = useOrg();
   const { projectId } = useParams();
-  return <WeeklyReport key={orgId + '/' + projectId} orgId={orgId} projectId={projectId!} />;
+  return <WeeklyReport key={orgId + '/' + projectId} orgId={orgId} projectId={projectId!} canManage={org.role !== 'MEMBER'} />;
 }
 
-function WeeklyReport({ orgId, projectId }: { orgId: string; projectId: string }) {
+function WeeklyReport({ orgId, projectId, canManage }: { orgId: string; projectId: string; canManage: boolean }) {
   const [params, setParams] = useSearchParams();
   const from = params.get('from');
   const to = params.get('to');
@@ -60,6 +61,7 @@ function WeeklyReport({ orgId, projectId }: { orgId: string; projectId: string }
     {data && <SnapshotEditor key={data.summary.from + '/' + data.summary.to}
       orgId={orgId} projectId={projectId} path={path} report={data} />}
     <ReportHistory orgId={orgId} projectId={projectId} path={path} />
+    {canManage && <WeeklyReminderSettings orgId={orgId} projectId={projectId} path={path + '/reminder'} />}
   </>;
 }
 

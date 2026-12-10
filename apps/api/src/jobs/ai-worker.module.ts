@@ -5,6 +5,7 @@ import { validateEnvironment } from '../config/env.validation';
 import { ObservabilityModule } from '../observability/observability.module';
 import { PrismaModule } from '../prisma.module';
 import { ProjectsModule } from '../projects/projects.module';
+import { WeeklyReminderWorker } from './weekly-reminder-worker.service';
 import { AiWorkerService } from './ai-worker.service';
 
 @Module({
@@ -14,6 +15,6 @@ import { AiWorkerService } from './ai-worker.service';
     }),
     PrismaModule, ProjectsModule, ObservabilityModule,
   ],
-  providers: [AiWorkerService],
+  providers: [AiWorkerService, WeeklyReminderWorker],
 })
 export class AiWorkerModule {}

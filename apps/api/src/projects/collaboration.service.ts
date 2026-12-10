@@ -12,6 +12,7 @@ const commentSelect = {
 } satisfies Prisma.TaskCommentSelect;
 const notificationSelect = {
   id: true, readAt: true, createdAt: true,
+  reportFrom: true, reportTo: true, reminderProject: { select: { id: true, name: true } },
   comment: {
     select: {
       id: true, projectId: true, taskId: true,

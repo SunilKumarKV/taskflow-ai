@@ -328,6 +328,14 @@ The text uses the project name and task titles. It excludes project briefs, task
 
 Use **Save draft** to store an edited plain-text snapshot of up to 16,000 characters. **Report history** lists the shared draft for each project and pair of dates, with its last editor and update time. Open a date range from the history to retrieve that saved text. Task and timezone changes leave it intact. A newer save blocks a stale write and leaves local edits in the editor. Review the latest saved version, keep your edits, then save again to replace the shared draft.
 
+### Weekly report reminders
+
+Weekly reminders are off by default. Organization owners and admins can set a weekday and local time from a project's Weekly Report page. The next occurrence uses the organization's timezone. A timezone or schedule edit recalculates the next occurrence, skips periods already notified, and invalidates queued jobs for the previous schedule. Disabling a reminder prevents future delivery.
+
+The worker checks PostgreSQL every 15 seconds and dispatches due jobs through BullMQ. Each occurrence covers the previous completed Monday through Sunday relative to its scheduled time. During a DST gap, a skipped time uses the first later minute of that day. A repeated hour uses its first occurrence. After downtime, the worker processes the persisted due occurrence and advances to the next future time.
+
+At delivery, the worker checks current verified owner and admin membership inside the same transaction that creates notifications and advances the schedule. This makes retries safe and prevents a second notification for an already processed period. Open the in-app notification to see the saved draft for that period, or start from the generated preview. Editing and client sharing remain manual.
+
 ## Organization plans and usage
 
 | Plan | Projects | Active members | AI requests per UTC day |

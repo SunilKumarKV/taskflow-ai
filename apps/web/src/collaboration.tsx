@@ -10,7 +10,9 @@ type Author = { id: string; email: string };
 type Comment = { id: string; body: string; mentionIds: string[]; author: Author; createdAt: string };
 type Notification = {
   id: string; readAt: string | null; createdAt: string;
-  comment: { id: string; projectId: string; taskId: string; author: Author; task: { title: string } };
+  comment: { id: string; projectId: string; taskId: string; author: Author; task: { title: string } } | null;
+  reminderProject: { id: string; name: string } | null;
+  reportFrom: string | null; reportTo: string | null;
 };
 type NotificationPage = Page<Notification> & { unreadCount: number };
 const activityLabels = {
@@ -139,12 +141,16 @@ function NotificationInbox({ orgId }: { orgId: string }) {
     {inbox.data?.total === 0 && <Empty title={unread ? 'No unread notifications' : 'No notifications yet'} />}
     {inbox.data && inbox.data.items.length > 0 && <section className="panel editor" aria-label="Notification inbox">
       {inbox.data.items.map((notification) => {
-        const { comment } = notification;
-        const to = `/org/${orgId}/projects/${comment.projectId}/tasks/${comment.taskId}`;
+        const { comment, reminderProject, reportFrom, reportTo } = notification;
+        const base = `/org/${orgId}/projects/`;
+        const reminder = reminderProject && reportFrom && reportTo;
         return <article className="collaboration-row" key={notification.id}>
-          <header><strong>{comment.author.email} mentioned you</strong>
+          <header><strong>{comment ? `${comment.author.email} mentioned you` : 'Weekly report reminder'}</strong>
             <time dateTime={notification.createdAt}>{readableDate(notification.createdAt)}</time></header>
-          <Link className="text-link" to={to}>{comment.task.title}</Link>
+          {comment && <Link className="text-link" to={`${base}${comment.projectId}/tasks/${comment.taskId}`}>{comment.task.title}</Link>}
+          {reminder && <Link className="text-link" to={`${base}${reminderProject.id}/weekly-report?${new URLSearchParams({
+            from: reportFrom, to: reportTo,
+          })}`}>{reminderProject.name} · {reportFrom} to {reportTo}</Link>}
           <div className="actions">{notification.readAt ? <span className="muted">Read</span> :
             <button className="button" disabled={read.isPending} onClick={() => read.mutate(notification.id)}><Check size={16} /> Mark as read</button>}</div>
         </article>;
