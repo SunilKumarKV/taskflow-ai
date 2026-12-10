@@ -95,6 +95,57 @@ integration('weekly client reports (PostgreSQL)', () => {
     return { organization, org, project, root, report: root + '/weekly-report' };
   }
 
+  it('persists snapshots, retries an identical save once, and isolates projects and concurrent editors', async () => {
+    const { organization, org, project: created, report } = await project();
+    const period = { from: '2026-11-02', to: '2026-11-08' };
+    const path = report + '/snapshot';
+    const query = '?' + new URLSearchParams(period);
+    const read = (actor: Account, base = path) => request(actor, base + query);
+    const initial = { ...period, text: 'Edited client report\n\nOriginal snapshot.', version: 0 };
+    const save = (actor: Account, data = initial, base = path) => request(actor, base, 'PUT', data);
+    expect(await (await read(member)).json()).toEqual({ snapshot: null });
+    const writes = await Promise.all([save(member), save(member)]);
+    expect(writes.map(({ status }) => status)).toEqual([200, 200]);
+    const snapshots = await Promise.all(writes.map((response) => response.json()));
+    expect(snapshots[0]).toEqual(snapshots[1]);
+    expect(snapshots[0]).toMatchObject({ version: 1, text: initial.text });
+
+    await db.task.create({ data: {
+      organizationId: organization.id, projectId: created.id, position: 0, title: 'Changed after save',
+    } });
+    await db.project.update({ where: { id: created.id }, data: { name: 'Project changed after save' } });
+    expect(await (await read(owner)).json()).toEqual({ snapshot: snapshots[0] });
+    expect((await (await request(member, report + '/history?limit=1')).json())).toMatchObject({
+      total: 1, items: [{ ...period, version: 1, editor: { email: expect.any(String) }, updatedAt: snapshots[0].updatedAt }],
+    });
+    const history = await (await request(member, report + '/history')).json();
+    expect(history.items[0]).not.toHaveProperty('text');
+
+    const competing = await Promise.all([
+      save(member, { ...initial, version: 1, text: 'Member edit' }),
+      save(owner, { ...initial, version: 1, text: 'Owner edit' }),
+    ]);
+    expect(competing.map(({ status }) => status).sort()).toEqual([200, 409]);
+    const winner = await competing.find(({ status }) => status === 200)!.json();
+    expect(winner.version).toBe(2);
+    expect(await (await read(owner)).json()).toEqual({ snapshot: winner });
+    expect((await save(member)).status).toBe(409);
+
+    const sibling = await db.project.create({ data: { organizationId: organization.id, name: 'Sibling' } });
+    const siblingPath = `${org}/projects/${sibling.id}/weekly-report`;
+    expect(await (await read(member, siblingPath + '/snapshot')).json()).toEqual({ snapshot: null });
+    expect(await (await request(member, siblingPath + '/history')).json()).toMatchObject({ total: 0 });
+    expect((await read(other)).status).toBe(404);
+    expect((await request(other, report + '/history')).status).toBe(404);
+    expect((await save(other)).status).toBe(404);
+
+    const foreign = await project(other);
+    const mismatched = `${org}/projects/${foreign.project.id}/weekly-report/snapshot`;
+    expect((await read(member, mismatched)).status).toBe(404);
+    expect((await save(member, initial, mismatched)).status).toBe(404);
+    expect((await request(member, path + '?from=2026-02-30&to=2026-03-02')).status).toBe(400);
+  });
+
   it('uses recorded completions, keeps current work separate, and omits internal content', async () => {
     const { organization, org, project: created, root, report } = await project();
     expect(organization.timezone).toBe('UTC');

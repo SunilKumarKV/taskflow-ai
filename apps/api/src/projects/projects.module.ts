@@ -16,6 +16,7 @@ import { ProjectInsightsService } from './ai/project-insights.service';
 import { CollaborationController } from './collaboration.controller';
 import { CollaborationService } from './collaboration.service';
 import { ProjectsController } from './projects.controller';
+import { WeeklyReportHistoryService } from './weekly-report-history.service';
 import { WeeklyReportController } from './weekly-report.controller';
 import { ProjectsService } from './projects.service';
 
@@ -23,7 +24,7 @@ import { ProjectsService } from './projects.service';
   imports: [AuthModule, OrganizationsModule, PrismaModule, ObservabilityModule, EntitlementsModule],
   controllers: [ProjectsController, CollaborationController, AiTasksController, ProjectInsightsController, AiJobsController, WeeklyReportController],
   providers: [
-    ProjectsService, CollaborationService, AiJobProcessor, AiRequestsService, AiTasksService, ProjectInsightsService,
+    WeeklyReportHistoryService, ProjectsService, CollaborationService, AiJobProcessor, AiRequestsService, AiTasksService, ProjectInsightsService,
     { provide: AiProvider, useClass: GeminiProvider },
   ],
   exports: [AiJobProcessor],
