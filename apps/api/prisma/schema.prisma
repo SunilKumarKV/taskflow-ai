@@ -16,6 +16,7 @@ model User {
   sessions          RefreshSession[]
   memberships       OrganizationMember[]
   issuedInvitations OrganizationInvitation[]
+  weeklyReports     WeeklyReportSnapshot[]
   taskComments      TaskComment[]
 }
 
@@ -180,6 +181,7 @@ model Project {
 
   completions TaskCompletion[]
   csvImports  TaskCsvImport[]
+  weeklyReports WeeklyReportSnapshot[]
 
   @@unique([organizationId, id])
   @@index([organizationId, createdAt, id])
@@ -404,4 +406,20 @@ model TaskCsvImport {
   project        Project @relation(fields: [organizationId, projectId], references: [organizationId, id], onDelete: Cascade, map: "TaskCsvImport_project_fkey")
 
   @@id([organizationId, projectId, actorId, key])
+}
+
+model WeeklyReportSnapshot {
+  organizationId String
+  projectId      String
+  from           String
+  to             String
+  text           String
+  version        Int      @default(1)
+  editorId       String?
+  updatedAt      DateTime @updatedAt @db.Timestamptz(3)
+  project        Project  @relation(fields: [organizationId, projectId], references: [organizationId, id], onDelete: Cascade, map: "WeeklyReportSnapshot_project_fkey")
+  editor         User?    @relation(fields: [editorId], references: [id], onDelete: SetNull)
+
+  @@id([organizationId, projectId, from, to])
+  @@index([organizationId, projectId, updatedAt, from, to], map: "WeeklyReportSnapshot_history_idx")
 }

@@ -268,6 +268,40 @@ test('release smoke: auth, invitations, tenant isolation, board persistence and 
   await page.getByRole('button', { name: 'Copy plain text' }).click();
   await expect(page.getByText('Report copied.')).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(editedReport);
+  const firstSave = page.waitForResponse((response) => response.url().endsWith('/weekly-report/snapshot') &&
+    response.request().method() === 'PUT');
+  await page.getByRole('button', { name: 'Save draft' }).click();
+  await expect(page.getByText('Draft saved.')).toBeVisible();
+  const savedReport = await firstSave;
+  const authorization = await savedReport.request().headerValue('authorization');
+  const snapshot = await savedReport.json() as { from: string; to: string; version: number };
+  await page.reload();
+  await expect(reportText).toHaveValue(editedReport);
+  const history = page.getByRole('region', { name: 'Saved weekly reports' });
+  await expect(history.getByRole('row', { name: new RegExp(email) })).toBeVisible();
+
+  const competingText = editedReport + '\n\nA teammate saved an update.';
+  expect((await request.put(savedReport.url(), {
+    headers: { Authorization: authorization! }, data: { from: snapshot.from, to: snapshot.to, version: snapshot.version, text: competingText },
+  })).status()).toBe(200);
+  const localEdit = editedReport + '\n\nReady for client review.';
+  await reportText.fill(localEdit);
+  await page.getByRole('button', { name: 'Save draft' }).click();
+  await expect(page.getByRole('alert')).toContainText('Someone saved a newer version');
+  await expect(reportText).toHaveValue(localEdit);
+  await page.getByRole('button', { name: 'Review latest saved version' }).click();
+  await expect(page.getByLabel('Latest saved text')).toHaveValue(competingText);
+  await page.getByRole('button', { name: 'Keep my edits and use this version' }).click();
+  await expect(reportText).toHaveValue(localEdit);
+  await page.getByRole('button', { name: 'Save draft' }).click();
+  await expect(page.getByText('Draft saved.')).toBeVisible();
+  await history.getByRole('link').click();
+  await expect(reportText).toHaveValue(localEdit);
+  await page.setViewportSize({ width: 1280, height: 1000 });
+  const historyScreenshot = testInfo.outputPath('weekly-report-history.png');
+  await page.screenshot({ path: historyScreenshot, fullPage: true });
+  await testInfo.attach('weekly-report-history', { path: historyScreenshot, contentType: 'image/png' });
+  await page.setViewportSize({ width: 390, height: 844 });
   const samplePath = testInfo.outputPath('weekly-client-report.txt');
   await writeFile(samplePath, editedReport);
   await testInfo.attach('weekly-client-report', { path: samplePath, contentType: 'text/plain' });

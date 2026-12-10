@@ -326,6 +326,8 @@ Open **Weekly Report** from a project board to preview, edit, and copy a plain-t
 
 The text uses the project name and task titles. It excludes project briefs, task descriptions, assignees, comments, and activity details. Optional AI drafting queues a suggested introduction based on report dates and counts through the existing worker and quota. The project-data report is available without AI. Review and edit the text before sharing.
 
+Use **Save draft** to store an edited plain-text snapshot of up to 16,000 characters. **Report history** lists the shared draft for each project and pair of dates, with its last editor and update time. Open a date range from the history to retrieve that saved text. Task and timezone changes leave it intact. A newer save blocks a stale write and leaves local edits in the editor. Review the latest saved version, keep your edits, then save again to replace the shared draft.
+
 ## Organization plans and usage
 
 | Plan | Projects | Active members | AI requests per UTC day |
