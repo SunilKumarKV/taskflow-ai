@@ -166,11 +166,14 @@ Paths in this table are relative to `/organizations`.
 | `PUT /:orgId/workspaces/:workspaceId/teams/:teamId/members/:userId` | Assign a verified organization member |
 | `DELETE /:orgId/workspaces/:workspaceId/teams/:teamId/members/:userId` | Remove a team assignment |
 | `POST /:orgId/invitations` | `email` and `role`, either `ADMIN` or `MEMBER` |
-| `GET /:orgId/invitations` | Active invitations visible to the caller |
-| `DELETE /:orgId/invitations/:invitationId` | Cancel an invitation |
+| `GET /:orgId/invitations` | Invitation history visible to the caller |
+| `POST /:orgId/invitations/:invitationId/resend` | Replace a pending or expired code and request another email |
+| `DELETE /:orgId/invitations/:invitationId` | Revoke an unaccepted invitation |
 | `POST /invitations/accept` | `token` from the email, submitted by the intended recipient after signing in |
 
-Invitations expire after 48 hours and use the same SMTP settings as auth emails. Sending a replacement invalidates the previous code. Acceptance requires the exact verified email and an issuer who still has permission to grant the requested role. PostgreSQL stores only the digest of the code. Acceptance consumes the invitation and grants membership in a single transaction.
+Invitations expire after 48 hours and use the same SMTP settings as auth emails. **Settings** shows pending, accepted, expired, and revoked invitations. Owners can manage member and admin invitations. Admins can manage member invitations. A replacement restarts the 48-hour validity period and invalidates the previous code. Email requests for the same organization and recipient share a 60-second cooldown. The email status distinguishes a request, submission to the mail adapter, and failure. Submission leaves mailbox delivery unconfirmed.
+
+Acceptance requires the exact verified email and an issuer who still has permission to grant the role. PostgreSQL stores only the code digest. Acceptance marks the invitation used and grants membership in the same transaction. The existing pilot acceptance event is emitted once for a new membership, including when the invite was resent. Earlier accepted or revoked invitations were deleted under the previous behavior and do not appear in history.
 
 ### Platform administration
 

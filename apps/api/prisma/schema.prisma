@@ -128,18 +128,28 @@ model TeamMember {
   @@index([organizationId, userId])
 }
 
-model OrganizationInvitation {
-  id             String           @id @default(uuid())
-  organizationId String
-  issuedById     String
-  email          String
-  role           OrganizationRole
-  digest         String           @unique
-  expiresAt      DateTime
-  organization   Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  issuedBy       User             @relation(fields: [issuedById], references: [id], onDelete: Cascade)
+enum InvitationEmailStatus {
+  REQUESTED
+  SUBMITTED
+  FAILED
+}
 
-  @@unique([organizationId, email])
+model OrganizationInvitation {
+  id               String                 @id @default(uuid())
+  organizationId   String
+  issuedById       String
+  email            String
+  role             OrganizationRole
+  digest           String                 @unique
+  expiresAt        DateTime
+  acceptedAt       DateTime?              @db.Timestamptz(3)
+  revokedAt        DateTime?              @db.Timestamptz(3)
+  emailRequestedAt DateTime?              @db.Timestamptz(3)
+  emailStatus      InvitationEmailStatus?
+  organization     Organization           @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  issuedBy         User                   @relation(fields: [issuedById], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, email])
   @@index([issuedById])
 }
 

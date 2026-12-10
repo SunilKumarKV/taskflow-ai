@@ -1,8 +1,8 @@
 import {
   BadRequestException, ConflictException, ForbiddenException, Injectable,
-  InternalServerErrorException, Logger, NotFoundException,
+  HttpException, HttpStatus, InternalServerErrorException, Logger, NotFoundException,
 } from '@nestjs/common';
-import { OrganizationRole, Prisma } from '@prisma/client';
+import { InvitationEmailStatus, type OrganizationInvitation, OrganizationRole, Prisma } from '@prisma/client';
 import { EntitlementsService } from '../billing/entitlements.service';
 import { AuthMail } from '../auth/auth-mail';
 import { digest, newToken } from '../auth/auth.service';
@@ -13,8 +13,11 @@ import { OrganizationScope, verified } from './organization-scope';
 const { OWNER, ADMIN, MEMBER } = OrganizationRole;
 export type InvitationRole = typeof ADMIN | typeof MEMBER;
 const invitationMinutes = 48 * 60;
+const resendCooldownMs = 60_000;
+const openInvitation = { acceptedAt: null, revokedAt: null };
 const invitationSelect = {
   id: true, email: true, organizationId: true, role: true, expiresAt: true,
+  acceptedAt: true, revokedAt: true, emailRequestedAt: true, emailStatus: true,
 } satisfies Prisma.OrganizationInvitationSelect;
 const memberSelect = {
   userId: true, role: true, user: { select: { email: true } },
@@ -22,6 +25,26 @@ const memberSelect = {
 
 function canManage(actor: OrganizationRole, target: OrganizationRole) {
   return actor === OWNER || (actor === ADMIN && target === MEMBER);
+}
+
+function invitationStatus(invitation: Prisma.OrganizationInvitationGetPayload<{ select: typeof invitationSelect }>, now: Date) {
+  const status = invitation.acceptedAt ? 'accepted' : invitation.revokedAt ? 'revoked' :
+    invitation.expiresAt <= now ? 'expired' : 'pending';
+  return { ...invitation, status };
+}
+
+function requireUsableInvitation(
+  invitation: OrganizationInvitation | null, now: Date,
+) {
+  if (!invitation || invitation.acceptedAt) throw new NotFoundException('Invitation not found');
+  if (invitation.revokedAt || invitation.expiresAt <= now) {
+    const reason = invitation.revokedAt ? 'revoked' : 'expired';
+    throw new NotFoundException({
+      code: invitation.revokedAt ? 'INVITATION_REVOKED' : 'INVITATION_EXPIRED',
+      message: `This invitation has been ${reason}. Ask your workspace admin for a fresh invite.`,
+    });
+  }
+  return invitation;
 }
 
 @Injectable()
@@ -72,7 +95,7 @@ export class OrganizationsService {
         }),
         tx.organizationInvitation.findFirst({
           where: {
-            organizationId, expiresAt: { gt: new Date() },
+            organizationId, ...openInvitation, expiresAt: { gt: new Date() },
             OR: [
               { issuedBy: { ...verified, memberships: { some: owner } } },
               { role: MEMBER, issuedBy: { ...verified, memberships: { some: manager } } },
@@ -220,63 +243,107 @@ export class OrganizationsService {
     });
   }
 
-  async invite(userId: string, organizationId: string, email: string, role: InvitationRole) {
+  invite(userId: string, organizationId: string, email: string, role: InvitationRole) {
     if (role !== MEMBER && role !== ADMIN) throw new BadRequestException('Invalid invitation role');
+    return this.issueInvitation(userId, organizationId, { email, role });
+  }
+
+  resendInvitation(userId: string, organizationId: string, id: string) {
+    return this.issueInvitation(userId, organizationId, { id });
+  }
+
+  private async issueInvitation(
+    userId: string, organizationId: string, target: { email: string; role: InvitationRole } | { id: string },
+  ) {
     const token = newToken();
-    const { invitation, name, tokenDigest } = await this.scope.manage(userId, organizationId, async (tx, actor) => {
-      if (!canManage(actor.role, role)) throw new ForbiddenException('Cannot invite this role');
-      this.mail.checkConfigured();
+    const tokenDigest = digest(token);
+    const { invitation, name } = await this.scope.manage(userId, organizationId, async (tx, actor) => {
+      const resending = 'id' in target;
+      const previous = await tx.organizationInvitation.findFirst({
+        where: {
+          organizationId,
+          ...(resending ? { id: target.id, ...(actor.role === ADMIN ? { role: MEMBER } : {}) } :
+            { email: target.email, ...openInvitation }),
+        },
+      });
+      if (resending && !previous) throw new NotFoundException('Invitation not found');
+      if (previous?.acceptedAt || previous?.revokedAt) throw new ConflictException('This invitation is closed');
+
+      const email = resending ? previous!.email : target.email;
+      const role = resending ? previous!.role : target.role;
+      if (!canManage(actor.role, role) || (previous && !canManage(actor.role, previous.role))) {
+        throw new ForbiddenException('Cannot manage this invitation role');
+      }
       const member = await tx.organizationMember.findFirst({ where: { organizationId, user: { email } } });
       if (member) throw new ConflictException('This email already belongs to an organization member');
 
-      const where = { organizationId_email: { organizationId, email } };
-      const previous = await tx.organizationInvitation.findUnique({ where });
-      if (previous && !canManage(actor.role, previous.role)) {
-        throw new ForbiddenException('Cannot replace this invitation');
+      const now = new Date();
+      const recent = await tx.organizationInvitation.findFirst({
+        where: { organizationId, email, emailRequestedAt: { gt: new Date(now.getTime() - resendCooldownMs) } },
+        select: { emailRequestedAt: true }, orderBy: { emailRequestedAt: 'desc' },
+      });
+      if (recent?.emailRequestedAt) {
+        throw new HttpException({
+          message: 'Wait 60 seconds between invitation email requests.',
+          retryAt: new Date(recent.emailRequestedAt.getTime() + resendCooldownMs),
+        }, HttpStatus.TOO_MANY_REQUESTS);
       }
-      const tokenDigest = digest(token);
+      this.mail.checkConfigured();
       const data = {
         role, digest: tokenDigest, issuedById: userId,
-        expiresAt: new Date(Date.now() + invitationMinutes * 60_000),
+        expiresAt: new Date(now.getTime() + invitationMinutes * 60_000),
+        emailRequestedAt: now, emailStatus: InvitationEmailStatus.REQUESTED,
       };
-      const invitation = await tx.organizationInvitation.upsert({
-        where, create: { organizationId, email, ...data }, update: data, select: invitationSelect,
+      const invitation = previous ? await tx.organizationInvitation.update({
+        where: { id: previous.id }, data, select: invitationSelect,
+      }) : await tx.organizationInvitation.create({
+        data: { organizationId, email, ...data }, select: invitationSelect,
       });
-      return { invitation, name: actor.organization.name, tokenDigest };
+      return { invitation, name: actor.organization.name };
     });
 
+    let emailStatus: InvitationEmailStatus = InvitationEmailStatus.SUBMITTED;
     try {
       await this.mail.send({
-        to: email, purpose: 'ORGANIZATION_INVITE', token, organizationName: name,
+        to: invitation.email, purpose: 'ORGANIZATION_INVITE', token, organizationName: name,
         expiresInMinutes: invitationMinutes,
       });
     } catch {
-      // A concurrent replacement may already have issued another code.
-      await this.db.organizationInvitation.deleteMany({
-        where: { organizationId, id: invitation.id, digest: tokenDigest },
-      });
-      this.logger.error('Organization invitation email delivery failed');
-      throw new InternalServerErrorException('Invitation delivery failed');
+      emailStatus = InvitationEmailStatus.FAILED;
+      this.logger.error('Organization invitation email request failed');
     }
-    return invitation;
+    await this.db.organizationInvitation.updateMany({
+      where: { organizationId, id: invitation.id, digest: tokenDigest }, data: { emailStatus },
+    });
+    if (emailStatus === InvitationEmailStatus.FAILED) {
+      throw new InternalServerErrorException('Invitation email request failed. You can resend it after the cooldown.');
+    }
+    return invitationStatus({ ...invitation, emailStatus }, new Date());
   }
 
   listInvitations(userId: string, organizationId: string) {
-    return this.scope.read(userId, organizationId, (tx, actor) => {
+    return this.scope.read(userId, organizationId, async (tx, actor) => {
       this.scope.requireManager(actor.role);
-      return tx.organizationInvitation.findMany({
-        where: { organizationId, expiresAt: { gt: new Date() }, ...(actor.role === ADMIN ? { role: MEMBER } : {}) },
-        select: invitationSelect, orderBy: { id: 'asc' },
+      const invitations = await tx.organizationInvitation.findMany({
+        where: { organizationId, ...(actor.role === ADMIN ? { role: MEMBER } : {}) },
+        select: invitationSelect, orderBy: [{ emailRequestedAt: { sort: 'desc', nulls: 'last' } }, { id: 'asc' }],
       });
+      const now = new Date();
+      return invitations.map((invitation) => invitationStatus(invitation, now));
     });
   }
 
   async cancelInvitation(userId: string, organizationId: string, invitationId: string) {
     await this.scope.manage(userId, organizationId, async (tx, actor) => {
-      const result = await tx.organizationInvitation.deleteMany({
+      const invitation = await tx.organizationInvitation.findFirst({
         where: { id: invitationId, organizationId, ...(actor.role === ADMIN ? { role: MEMBER } : {}) },
       });
-      if (!result.count) throw new NotFoundException('Invitation not found');
+      if (!invitation) throw new NotFoundException('Invitation not found');
+      if (invitation.revokedAt) return;
+      if (invitation.acceptedAt) throw new ConflictException('This invitation has already been accepted');
+      await tx.organizationInvitation.update({
+        where: { id: invitation.id }, data: { revokedAt: new Date() },
+      });
     });
   }
 
@@ -285,15 +352,14 @@ export class OrganizationsService {
     const { membership, joined } = await this.db.$transaction(async (tx) => {
       const user = await this.verifiedUser(tx, userId);
       const candidate = await tx.organizationInvitation.findUnique({
-        where: { digest: tokenDigest, email: user.email, expiresAt: { gt: new Date() } },
+        where: { digest: tokenDigest, email: user.email },
       });
       if (!candidate) throw new NotFoundException('Invitation not found');
       const { organizationId } = candidate;
       await this.scope.lock(tx, organizationId);
-      const invitation = await tx.organizationInvitation.findUnique({
-        where: { digest: tokenDigest, organizationId, email: user.email, expiresAt: { gt: new Date() } },
-      });
-      if (!invitation) throw new NotFoundException('Invitation not found');
+      const invitation = requireUsableInvitation(await tx.organizationInvitation.findUnique({
+        where: { digest: tokenDigest, organizationId, email: user.email },
+      }), new Date());
       const issuer = await this.scope.membership(tx, invitation.issuedById, organizationId);
       if (!canManage(issuer.role, invitation.role)) throw new NotFoundException('Invitation not found');
 
@@ -301,8 +367,10 @@ export class OrganizationsService {
       const existing = await tx.organizationMember.findUnique({ where, select: { organizationId: true, role: true } });
       if (!existing) await this.entitlements.assertAvailable(tx, issuer.organization, 'activeMembers');
 
-      const used = await tx.organizationInvitation.deleteMany({
-        where: { digest: tokenDigest, organizationId, email: user.email, expiresAt: { gt: new Date() } },
+      const now = new Date();
+      const used = await tx.organizationInvitation.updateMany({
+        where: { digest: tokenDigest, organizationId, email: user.email, ...openInvitation, expiresAt: { gt: now } },
+        data: { acceptedAt: now },
       });
       if (!used.count) throw new NotFoundException('Invitation not found');
       if (existing) return { membership: existing, joined: false };

@@ -5,7 +5,7 @@ import { type FormEvent, useState } from 'react';
 import {
   Link, Navigate, NavLink, Outlet, Route, Routes, useLocation, useMatch, useNavigate, useOutletContext, useParams,
 } from 'react-router-dom';
-import { type Account, api, type Membership, type Named, type Organization, orgKey, orgPath, write } from './api';
+import { type Account, ApiError, api, type Membership, type Named, type Organization, orgKey, orgPath, write } from './api';
 import { AuthScreen } from './auth';
 import { AnalyticsPage } from './analytics';
 import { AiTasksPage } from './ai-tasks';
@@ -143,10 +143,12 @@ function Onboarding({ accept = false }: { accept?: boolean }) {
   return <main className="content"><section className="panel onboarding">
     <span className="auth-icon">{accept ? <Mail /> : <Building2 />}</span>
     <h1>{accept ? 'Accept an invitation' : 'Create an organization'}</h1>
-    <p className="muted">{accept ? 'Enter the code sent to your verified email address.' : 'Give your team a place to organize projects and workspaces.'}</p>
+    <p className="muted">{accept ? 'Enter the code sent to your verified email address. If the link expired or was revoked, ask your workspace admin for a fresh invite.' : 'Give your team a place to organize projects and workspaces.'}</p>
     <form className="form-stack" onSubmit={submit}>
       <label>{accept ? 'Invitation code' : 'Organization name'}<input name="value" required maxLength={100} /></label>
-      <ErrorNotice error={mutation.error} />
+      {accept && mutation.error instanceof ApiError && mutation.error.status === 404 ?
+        <p className="notice error" role="alert">This invitation is unavailable. It may have expired, been revoked, or been replaced. Ask your workspace admin for a fresh invite.</p> :
+        <ErrorNotice error={mutation.error} />}
       <button className="button primary" disabled={mutation.isPending}>{accept ? 'Accept invitation' : 'Create organization'} <ArrowRight size={16} /></button>
     </form>
   </section></main>;

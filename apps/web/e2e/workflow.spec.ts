@@ -289,6 +289,10 @@ test('release smoke: auth, invitations, tenant isolation, board persistence and 
   await page.getByRole('link', { name: 'Settings', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Plan & Usage' })).toBeVisible();
   await expect(page.getByText('Free plan', { exact: true })).toBeVisible();
+  const invitations = page.getByRole('region', { name: 'Invitation history table' });
+  const acceptedInvite = invitations.getByRole('row', { name: new RegExp(teammate) });
+  await expect(acceptedInvite).toContainText('Accepted');
+  await expect(acceptedInvite).toContainText('Delivery unconfirmed.');
   const plan = page.getByRole('region', { name: 'Plan usage table' });
   await expect(plan.getByRole('row', { name: 'Projects 1 5 Available' })).toBeVisible();
   await expect(plan.getByRole('row', { name: 'Active members 2 10 Available' })).toBeVisible();
