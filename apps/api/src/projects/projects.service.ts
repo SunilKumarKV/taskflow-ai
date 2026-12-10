@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { createHash } from 'node:crypto';
-import { previewTaskCsv } from './task-csv';
+import { previewTaskCsv, type TaskCsvMapping } from './task-csv';
 import { ActivityAction, AiRequestKind, AiTaskStatus, Prisma, TaskStatus } from '@prisma/client';
 import { EntitlementsService } from '../billing/entitlements.service';
 import { Telemetry } from '../observability/telemetry';
@@ -168,27 +168,29 @@ export class ProjectsService {
     return result;
   }
 
-  previewTaskImport(actor: string, path: ProjectPath, csv: string) {
+  previewTaskImport(actor: string, path: ProjectPath, csv: string, mapping?: TaskCsvMapping) {
     return this.scope.read(actor, path.orgId, async (tx) => {
       await this.project(tx, projectScope(path));
-      return previewTaskCsv(csv);
+      return previewTaskCsv(csv, mapping).preview;
     });
   }
 
-  importTasks(actor: string, path: ProjectPath, csv: string, key: string) {
+  importTasks(actor: string, path: ProjectPath, csv: string, key: string, mapping?: TaskCsvMapping) {
     return this.scope.write(actor, path.orgId, async (tx) => {
       const scope = projectScope(path);
       await this.project(tx, scope);
       const identity = { ...scope, actorId: actor, key };
-      const digest = createHash('sha256').update(csv).digest('hex');
+      const { legacy, preview } = previewTaskCsv(csv, mapping);
+      if (preview.mappingErrors.length) throw new BadRequestException(preview.mappingErrors);
+      const digest = createHash('sha256').update(legacy ? csv :
+        JSON.stringify([csv, Object.entries(preview.mapping).sort()])).digest('hex');
       const existing = await tx.taskCsvImport.findUnique({
         where: { organizationId_projectId_actorId_key: identity },
       });
       if (existing) {
-        if (existing.digest !== digest) throw new ConflictException('This import key is already associated with another CSV');
+        if (existing.digest !== digest) throw new ConflictException('This import key is already associated with another CSV or column mapping');
         return { importedCount: existing.importedCount };
       }
-      const preview = previewTaskCsv(csv);
       if (preview.validCount !== preview.rows.length) throw new BadRequestException('Fix all CSV row errors before importing');
       for (const { task } of preview.rows) {
         await this.appendTask(tx, scope, actor, task!);

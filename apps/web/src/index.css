@@ -218,3 +218,7 @@ a.dashboard-row:hover { color: var(--accent); }
 .pilot-steps li > div { display: grid; gap: 3px; flex: 1; }
 
 .csv-preview-text { max-width: 22rem; min-width: 12rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.csv-mapping { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: 12px; }
+.csv-mapping select { width: 100%; }
+.csv-mapping small { color: var(--muted); }

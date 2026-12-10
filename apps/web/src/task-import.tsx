@@ -11,7 +11,21 @@ type CsvRow = {
   errors: string[];
   task?: { description?: string; status: string; priority: string; deadline?: string };
 };
-type Preview = { rows: CsvRow[]; validCount: number };
+const taskFields = {
+  title: 'Title', description: 'Description', status: 'Status', priority: 'Priority', due_date: 'Due date',
+} as const;
+type Field = keyof typeof taskFields;
+const fields = Object.keys(taskFields) as Field[];
+type Mapping = Record<Field, number | null>;
+type Preview = {
+  rows: CsvRow[];
+  validCount: number;
+  headers: string[];
+  mapping: Mapping;
+  ambiguous: Field[];
+  candidates: Record<Field, number[]>;
+  mappingErrors: string[];
+};
 type Upload = { csv: string; key: string; name: string };
 
 export function TaskImportPage() {
@@ -27,9 +41,20 @@ function TaskImport({ orgId, projectId }: { orgId: string; projectId: string }) 
   const current = useRef(0);
   const [upload, setUpload] = useState<Upload>();
   const [fileError, setFileError] = useState('');
-  const preview = useMutation({ mutationFn: (csv: string) => write<Preview>(path + '/preview', { csv }) });
+  const [data, setData] = useState<Preview>();
+  const [mapping, setMapping] = useState<Mapping>();
+  const preview = useMutation({
+    mutationFn: (input: { csv: string; mapping?: Mapping }) => write<Preview>(path + '/preview', input),
+  });
+
+  function loadPreview(input: { csv: string; mapping?: Mapping }) {
+    preview.mutate(input, { onSuccess: (result) => {
+      setData(result);
+      setMapping(result.mapping);
+    } });
+  }
   const confirm = useMutation({
-    mutationFn: ({ csv, key }: Upload) => write<{ importedCount: number }>(path, { csv, key }),
+    mutationFn: ({ csv, key, mapping }: Upload & { mapping: Mapping }) => write<{ importedCount: number }>(path, { csv, key, mapping }),
     onSuccess: async () => {
       await Promise.all([
         client.invalidateQueries({ queryKey: boardKey(orgId, projectId) }),
@@ -42,6 +67,8 @@ function TaskImport({ orgId, projectId }: { orgId: string; projectId: string }) 
   async function choose(file: File | undefined) {
     const request = ++current.current;
     setUpload(undefined);
+    setData(undefined);
+    setMapping(undefined);
     setFileError('');
     preview.reset();
     confirm.reset();
@@ -54,13 +81,14 @@ function TaskImport({ orgId, projectId }: { orgId: string; projectId: string }) 
       const csv = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer());
       if (current.current !== request) return;
       setUpload({ csv, key: crypto.randomUUID(), name: file.name });
-      preview.mutate(csv);
+      loadPreview({ csv });
     } catch {
       if (current.current === request) setFileError('Use a readable UTF-8 CSV file.');
     }
   }
 
-  const data = preview.data;
+  const changed = data && mapping && fields.some((field) => data.mapping[field] !== mapping[field]);
+  const showRows = data && !changed && !preview.isPending && !preview.isError && data.mappingErrors.length === 0;
   return <>
     <Link className="back-link" to={board}>Back to board</Link>
     <div className="page-heading"><h1>Import CSV</h1>
@@ -76,7 +104,36 @@ function TaskImport({ orgId, projectId }: { orgId: string; projectId: string }) 
       <ErrorNotice error={preview.error || confirm.error} />
       {preview.isPending && <p role="status">Validating CSV…</p>}
       {confirm.data && <p role="status">{confirm.data.importedCount} {confirm.data.importedCount === 1 ? 'task' : 'tasks'} imported. <Link className="text-link" to={board}>Open board</Link></p>}
-      {data && <section className="form-stack">
+      {data && mapping && <section className="form-stack" aria-labelledby="csv-mapping-heading">
+        <h2 id="csv-mapping-heading">Map columns</h2>
+        <p className="muted">Choose a source column for Title. Optional fields can be ignored.</p>
+        <fieldset className="csv-mapping" disabled={preview.isPending || confirm.isPending || confirm.isSuccess}>
+          <legend className="sr-only">Task field mapping</legend>
+          {fields.map((field) => <label key={field}>{taskFields[field]}
+            <select value={mapping[field] ?? ''} onChange={(event) => {
+              const column = event.target.value;
+              setMapping({ ...mapping, [field]: column === '' ? null : Number(column) });
+            }}>
+              <option value="">{field === 'title' ? 'Choose a column' : 'Ignore'}</option>
+              {data.headers.map((header, index) =>
+                <option key={index} value={index}>{index + 1}. {header || '(blank header)'}</option>)}
+            </select>
+            {data.ambiguous.includes(field) && <small>Multiple matches in columns {data.candidates[field].map((index) => index + 1).join(', ')}.</small>}
+          </label>)}
+        </fieldset>
+        {data.mappingErrors.length > 0 && <p className="notice error" role="alert">{data.mappingErrors.join(' ')}</p>}
+        <div><button className="button" disabled={preview.isPending || confirm.isPending || confirm.isSuccess}
+          onClick={() => {
+            if (!upload) return;
+            if (changed) {
+              setUpload({ ...upload, key: crypto.randomUUID() });
+              confirm.reset();
+            }
+            loadPreview({ csv: upload.csv, mapping });
+          }}>Preview mapped rows</button></div>
+        {changed && <p className="muted">Preview the updated mapping before importing.</p>}
+      </section>}
+      {showRows && <section className="form-stack">
         <h2>Import preview</h2>
         <p>{upload?.name} · {data.validCount} valid · {data.rows.length - data.validCount} with errors</p>
         <div className="analytics-table-scroll" role="region" aria-label="CSV preview rows" tabIndex={0}>
@@ -92,7 +149,7 @@ function TaskImport({ orgId, projectId }: { orgId: string; projectId: string }) 
           </tr>)}</tbody></table>
         </div>
         <div><button className="button primary" disabled={confirm.isPending || confirm.isSuccess || data.validCount !== data.rows.length}
-          onClick={() => upload && confirm.mutate(upload)}>Import {data.validCount} {data.validCount === 1 ? 'task' : 'tasks'}</button></div>
+          onClick={() => upload && confirm.mutate({ ...upload, mapping: data.mapping })}>Import {data.validCount} {data.validCount === 1 ? 'task' : 'tasks'}</button></div>
       </section>}
     </section>
   </>;
