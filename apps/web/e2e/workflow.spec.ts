@@ -300,17 +300,29 @@ test('release smoke: auth, invitations, tenant isolation, board persistence and 
   await page.getByRole('link', { name: 'Import CSV' }).click();
   await expect(page.getByRole('link', { name: 'Download example CSV' })).toHaveAttribute('href', '/task-import-example.csv');
   const upload = page.getByLabel('CSV file');
-  const example = 'title,description,status,priority,due_date\nReview launch copy,"Check headlines, links, and accessibility.",IN_PROGRESS,HIGH,2027-01-15';
-  const rejected = '\nSchedule a review,Share an agenda,BLOCKED,MEDIUM,';
+  const example = 'Name,Title,Work notes,Status,Priority,Deadline\nReview launch copy,Internal name,"Check headlines, links, and accessibility.",IN_PROGRESS,HIGH,2027-01-15';
+  const rejected = '\nSchedule a review,Internal name,Share an agenda,BLOCKED,MEDIUM,';
   const csv = (content: string) => ({ name: 'launch-tasks.csv', mimeType: 'text/csv', buffer: Buffer.from(content) });
+  const mappingPanel = page.getByRole('region', { name: 'Map columns' });
+  async function mapColumns() {
+    const fields = mappingPanel.getByRole('combobox');
+    await expect(fields.nth(0)).toHaveValue('');
+    await expect(fields.nth(4)).toHaveValue('5');
+    await expect(mappingPanel.getByText('Multiple matches in columns 1, 2.')).toBeVisible();
+    await fields.nth(0).selectOption('0');
+    await fields.nth(1).selectOption('2');
+    await mappingPanel.getByRole('button', { name: 'Preview mapped rows' }).click();
+  }
   await upload.setInputFiles(csv(example + rejected));
+  await mapColumns();
   await expect(page.getByRole('heading', { name: 'Import preview' })).toBeVisible();
   await expect(page.getByText('launch-tasks.csv · 1 valid · 1 with errors')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Import 1 task', exact: true })).toBeDisabled();
-  const screenshot = testInfo.outputPath('csv-import-preview.png');
+  const screenshot = testInfo.outputPath('csv-column-mapping-preview.png');
   await page.screenshot({ path: screenshot, fullPage: true });
   await testInfo.attach('csv-import-preview', { path: screenshot, contentType: 'image/png' });
   await upload.setInputFiles(csv(example + rejected.replace('BLOCKED', 'TODO')));
+  await mapColumns();
   await page.getByRole('button', { name: 'Import 2 tasks' }).click();
   await expect(page.getByText('2 tasks imported.')).toBeVisible();
   await page.getByRole('link', { name: 'Open board' }).click();

@@ -5,7 +5,7 @@ import {
   ApiBadRequestResponse, ApiBearerAuth, ApiConflictResponse, ApiCreatedResponse, ApiForbiddenResponse,
   ApiNoContentResponse, ApiNotFoundResponse, ApiOkResponse, ApiOperation, ApiTags, ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
-import { IsNotEmpty, IsString, IsUUID } from 'class-validator';
+import { IsNotEmpty, IsObject, IsString, IsUUID, ValidateIf } from 'class-validator';
 import { ThrottlerGuard } from '@nestjs/throttler';
 import { ActorId, OrganizationAccessGuard } from '../organizations/organization-access.guard';
 import {
@@ -13,12 +13,17 @@ import {
   ProjectPath, ProjectQuery, ProjectResponse, TaskPage, TaskPath, TaskQuery, TaskResponse, UpdateProject,
   UpdateTask, WriteLabel,
 } from './project.dto';
+import type { TaskCsvMapping } from './task-csv';
 import { ProjectsService } from './projects.service';
 
 class TaskCsvBody {
   @IsString()
   @IsNotEmpty()
   csv!: string;
+
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsObject()
+  mapping?: TaskCsvMapping;
 }
 
 class ConfirmTaskCsvBody extends TaskCsvBody {
@@ -97,15 +102,15 @@ export class ProjectsController {
   @Post(':projectId/tasks/import/preview')
   @HttpCode(200)
   @ApiOperation({ summary: 'Validate CSV task rows without saving them' })
-  previewImport(@ActorId() actor: string, @Param() path: ProjectPath, @Body() { csv }: TaskCsvBody) {
-    return this.projects.previewTaskImport(actor, path, csv);
+  previewImport(@ActorId() actor: string, @Param() path: ProjectPath, @Body() { csv, mapping }: TaskCsvBody) {
+    return this.projects.previewTaskImport(actor, path, csv, mapping);
   }
 
   @Post(':projectId/tasks/import')
   @HttpCode(200)
   @ApiOperation({ summary: 'Validate and atomically import CSV tasks with an idempotency key' })
-  confirmImport(@ActorId() actor: string, @Param() path: ProjectPath, @Body() { csv, key }: ConfirmTaskCsvBody) {
-    return this.projects.importTasks(actor, path, csv, key);
+  confirmImport(@ActorId() actor: string, @Param() path: ProjectPath, @Body() { csv, key, mapping }: ConfirmTaskCsvBody) {
+    return this.projects.importTasks(actor, path, csv, key, mapping);
   }
 
   @Get(':projectId/tasks')

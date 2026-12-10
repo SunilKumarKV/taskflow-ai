@@ -301,7 +301,7 @@ Workload and project progress are current snapshots, so the date filter applies 
 
 ## CSV task import
 
-Open **Import CSV** on a project's board and download the example. Verified organization members who can create tasks can import. Use a UTF-8, comma-delimited file of at most 16 KiB and 100 task rows. The first record must contain the header. Preview row numbers count task records after the header, so a quoted description can span several lines without changing the row count.
+Open **Import CSV** on a project's board and download the example. Verified organization members who can create tasks can import. Use a UTF-8, comma-delimited file of at most 16 KiB and 100 task rows. The first record must contain headers. Common names such as Name and Deadline are suggested for Title and Due date. Choose a Title column, review ambiguous matches by column number, and override or ignore optional fields before previewing. Extra columns can be left unmapped. Preview row numbers count task records after the header, so a quoted description can span several lines without changing the row count.
 
 | Header | Accepted values |
 | --- | --- |
@@ -311,7 +311,7 @@ Open **Import CSV** on a project's board and download the example. Verified orga
 | `priority` | `LOW`, `MEDIUM`, `HIGH`, or `URGENT`. Blank defaults to `MEDIUM` |
 | `due_date` | Blank, `YYYY-MM-DD` (midnight UTC), or an ISO timestamp with seconds and an explicit offset, such as `2027-01-15T09:30:00+05:30` |
 
-Quote fields containing commas or line breaks and escape a literal double quote by doubling it. Correct and re-upload files with validation errors. Malformed quoting can make row boundaries ambiguous and returns a file-level error with a line number. Confirmation saves every row together. Retries with the same confirmation key and CSV return the original count. Starting a new upload creates a new confirmation, which can import the same rows again.
+Quote fields containing commas or line breaks and escape a literal double quote by doubling it. Correct and re-upload files with validation errors. Malformed quoting can make row boundaries ambiguous and returns a file-level error with a line number. Confirmation saves every row together. Retries with the same confirmation key, CSV, and effective mapping return the original count. Starting a new upload creates a new confirmation, which can import the same rows again.
 
 ## Weekly client reports
 

@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { INestApplication } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
@@ -147,6 +148,54 @@ integration('projects and tasks HTTP lifecycle (PostgreSQL)', () => {
         { status: 'DONE', tasks: [] },
       ],
     });
+  });
+
+  it('maps custom headers, resolves ambiguity, ignores optional columns, and deduplicates by mapping', async () => {
+    const project = await create(owner, primary, { name: 'Mapped import' });
+    const endpoint = `${primary}/${project.id}/tasks/import`;
+    const csv = 'Name,Title,Work notes,Deadline,External status\nPreferred title,Wrong title,Private extra,2027-01-15,unknown';
+    const key = randomUUID();
+    const preview = (mapping?: object) => request(member, endpoint + '/preview', 'POST', { csv, mapping });
+    const confirm = (mapping?: object) => request(member, endpoint, 'POST', { csv, key, mapping });
+    expect(await (await preview()).json()).toMatchObject({
+      headers: ['Name', 'Title', 'Work notes', 'Deadline', 'External status'],
+      ambiguous: ['title'],
+      candidates: { title: [0, 1] },
+      mapping: { title: null, due_date: 3 },
+      mappingErrors: [expect.stringMatching(/Title/), expect.stringMatching(/ambiguous/)],
+      rows: [],
+    });
+    expect((await confirm()).status).toBe(400);
+    const mapping = { title: 0, description: null, status: null, priority: null, due_date: 3 };
+    expect(await (await preview({ ...mapping, description: 0 })).json()).toMatchObject({
+      mappingErrors: [expect.stringMatching(/only one/)],
+    });
+    expect((await preview({ ...mapping, title: 99 })).status).toBe(400);
+    expect(await (await preview(mapping)).json()).toMatchObject({
+      mappingErrors: [], validCount: 1,
+      rows: [{ task: { title: 'Preferred title', status: 'TODO', priority: 'MEDIUM', deadline: '2027-01-15T00:00:00Z' } }],
+    });
+    const retries = await Promise.all([confirm(mapping), confirm({ ...mapping })]);
+    for (const response of retries) {
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ importedCount: 1 });
+    }
+    expect((await confirm({ ...mapping, title: 1 })).status).toBe(409);
+    expect(await db.task.findMany({ where: { projectId: project.id } })).toMatchObject([
+      { title: 'Preferred title', description: null, status: 'TODO' },
+    ]);
+
+    const template = await readFile('../web/public/task-import-example.csv', 'utf8');
+    const auto = await request(member, endpoint + '/preview', 'POST', { csv: template });
+    expect(await auto.json()).toMatchObject({ validCount: 2, mappingErrors: [] });
+    const templateKey = randomUUID();
+    const imported = await request(member, endpoint, 'POST', { csv: template, key: templateKey });
+    expect(await imported.json()).toEqual({ importedCount: 2 });
+    const retry = await request(member, endpoint, 'POST', {
+      csv: template, key: templateKey, mapping: { title: 0, description: 1, status: 2, priority: 3, due_date: 4 },
+    });
+    expect(await retry.json()).toEqual({ importedCount: 2 });
+    expect(await db.task.count({ where: { projectId: project.id } })).toBe(3);
   });
 
   it('supports project, task, subtask, and label CRUD with role permissions', async () => {
