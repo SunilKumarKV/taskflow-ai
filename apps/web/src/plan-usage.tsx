@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, orgKey, orgPath, write } from './api';
+import { InvitationSettings } from './organization';
 import { useOrg } from './organization-context';
 import { Empty, ErrorNotice, Loading } from './ui';
 
@@ -55,6 +56,7 @@ export function PlanUsagePage() {
       </div>}
     </section>}
     {manager && <ReportTimezone key={orgId} orgId={orgId} timezone={org.organization.timezone} />}
+    {manager && <InvitationSettings />}
   </>;
 }
 

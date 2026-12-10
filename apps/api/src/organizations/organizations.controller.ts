@@ -178,6 +178,12 @@ export class OrganizationsController {
     return this.organizations.listInvitations(actor, org);
   }
 
+  @Post(':orgId/invitations/:invitationId/resend')
+  @HttpCode(200)
+  resendInvitation(@ActorId() actor: string, @Param('orgId') org: string, @Param('invitationId') invitation: string) {
+    return this.organizations.resendInvitation(actor, org, invitation);
+  }
+
   @Delete(':orgId/invitations/:invitationId')
   @HttpCode(204)
   cancelInvitation(@ActorId() actor: string, @Param('orgId') org: string, @Param('invitationId') invitation: string) {

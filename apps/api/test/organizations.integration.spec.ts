@@ -146,7 +146,7 @@ integration('organizations HTTP lifecycle (PostgreSQL)', () => {
     });
     const pending = await invite(owner, org.id, teammate);
     expect(await (await request(owner, progress())).json()).toMatchObject({ hasTeammateInvitation: true });
-    await db.organizationInvitation.update({ where: { id: pending.id }, data: { expiresAt: new Date(0) } });
+    await db.organizationInvitation.update({ where: { id: pending.id }, data: { expiresAt: new Date(0), emailRequestedAt: new Date(0) } });
     expect(await (await request(owner, progress())).json()).toMatchObject({ hasTeammateInvitation: false });
     const fresh = await invite(owner, org.id, teammate);
     expect((await accept(teammate, fresh.token)).status).toBe(200);
@@ -172,10 +172,11 @@ integration('organizations HTTP lifecycle (PostgreSQL)', () => {
     expect((await accept(carol, first.token)).status).toBe(403);
     expect((await request(carol, '', 'POST', { name: 'Unverified' })).status).toBe(403);
     await db.user.update({ where: { id: carol.id }, data: { emailVerifiedAt: new Date() } });
-    await db.organizationInvitation.update({ where: { id: first.id }, data: { expiresAt: new Date(0) } });
+    await db.organizationInvitation.update({ where: { id: first.id }, data: { expiresAt: new Date(0), emailRequestedAt: new Date(0) } });
     expect((await accept(carol, first.token)).status).toBe(404);
 
     const next = await invite(alice, a.id, carol);
+    await db.organizationInvitation.update({ where: { id: next.id }, data: { emailRequestedAt: new Date(0) } });
     const replacement = await invite(alice, a.id, carol);
     expect((await accept(carol, next.token)).status).toBe(404);
     const responses = await Promise.all([accept(carol, replacement.token), accept(carol, replacement.token)]);
@@ -188,6 +189,80 @@ integration('organizations HTTP lifecycle (PostgreSQL)', () => {
     await db.user.update({ where: { id: carol.id }, data: { emailVerifiedAt: null } });
     expect(await (await request(carol)).json()).toEqual([]);
     expect((await request(carol, `/${a.id}`)).status).toBe(404);
+  });
+
+  it('recovers expired invitations once and retains accepted and revoked history', async () => {
+    const [owner, teammate, outsider, revokedRecipient] = await Promise.all([account(), account(), account(), account()]);
+    const org = await create(owner, '', 'Recovery pilot');
+    const foreign = await create(outsider, '', 'Other organization');
+    const initial = await invite(owner, org.id, teammate);
+    const endpoint = `/${org.id}/invitations/${initial.id}`;
+    const list = () => request(owner, `/${org.id}/invitations`);
+    expect(await (await list()).json()).toMatchObject([{ status: 'pending', emailStatus: 'SUBMITTED' }]);
+    expect((await request(outsider, endpoint + '/resend', 'POST')).status).toBe(404);
+    expect((await request(outsider, `/${foreign.id}/invitations/${initial.id}/resend`, 'POST')).status).toBe(404);
+    expect((await request(owner, endpoint + '/resend', 'POST')).status).toBe(429);
+    await db.organizationInvitation.update({ where: { id: initial.id }, data: {
+      expiresAt: new Date(0), emailRequestedAt: new Date(0),
+    } });
+    expect(await (await accept(teammate, initial.token)).json()).toMatchObject({ code: 'INVITATION_EXPIRED' });
+    expect(await (await list()).json()).toMatchObject([{ status: 'expired' }]);
+    const requests = await Promise.all([request(owner, endpoint + '/resend', 'POST'), request(owner, endpoint + '/resend', 'POST')]);
+    expect(requests.map(({ status }) => status).sort()).toEqual([200, 429]);
+    expect(mail.messages).toHaveLength(2);
+    const replacement = mail.messages[1].token;
+    expect(replacement).not.toBe(initial.token);
+    expect((await accept(teammate, initial.token)).status).toBe(404);
+    const telemetry = jest.spyOn(app.get(Telemetry), 'record');
+    try {
+      const accepted = await Promise.all([accept(teammate, replacement), accept(teammate, replacement)]);
+      expect(accepted.map(({ status }) => status).sort()).toEqual([200, 404]);
+      expect(telemetry.mock.calls).toEqual([['invitation_accepted', { organizationId: org.id }]]);
+    } finally {
+      telemetry.mockRestore();
+    }
+    expect((await request(owner, endpoint + '/resend', 'POST')).status).toBe(409);
+    expect((await request(owner, endpoint, 'DELETE')).status).toBe(409);
+
+    const revoked = await invite(owner, org.id, revokedRecipient);
+    const revokePath = `/${org.id}/invitations/${revoked.id}`;
+    expect((await request(owner, revokePath, 'DELETE')).status).toBe(204);
+    expect((await request(owner, revokePath, 'DELETE')).status).toBe(204);
+    expect(await (await accept(revokedRecipient, revoked.token)).json()).toMatchObject({ code: 'INVITATION_REVOKED' });
+    expect((await request(owner, revokePath + '/resend', 'POST')).status).toBe(409);
+    expect((await request(teammate, `/${org.id}/invitations`)).status).toBe(403);
+    const history = await (await list()).json();
+    expect(history).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: initial.id, status: 'accepted' }),
+      expect.objectContaining({ id: revoked.id, status: 'revoked' }),
+    ]));
+    expect(JSON.stringify(history)).not.toMatch(/"digest"|"token"/);
+  });
+
+  it('serializes acceptance against a replacement and reports failed email requests', async () => {
+    const [owner, teammate, other] = await Promise.all([account(), account(), account()]);
+    const org = await create(owner, '', 'Race pilot');
+    const initial = await invite(owner, org.id, teammate);
+    const path = `/${org.id}/invitations/${initial.id}/resend`;
+    await db.organizationInvitation.update({ where: { id: initial.id }, data: { emailRequestedAt: new Date(0) } });
+    const [acceptance, resend] = await Promise.all([accept(teammate, initial.token), request(owner, path, 'POST')]);
+    if (resend.status === 200) {
+      expect(acceptance.status).toBe(404);
+      expect((await accept(teammate, mail.messages.at(-1)!.token)).status).toBe(200);
+    } else {
+      expect([acceptance.status, resend.status]).toEqual([200, 409]);
+    }
+    expect(await db.organizationMember.count({ where: { organizationId: org.id, userId: teammate.id } })).toBe(1);
+
+    const send = jest.spyOn(mail, 'send').mockRejectedValueOnce(new Error('transport failed'));
+    try {
+      expect((await request(owner, `/${org.id}/invitations`, 'POST', { email: other.email, role: 'MEMBER' })).status).toBe(500);
+    } finally {
+      send.mockRestore();
+    }
+    expect(await (await request(owner, `/${org.id}/invitations`)).json()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ email: other.email, status: 'pending', emailStatus: 'FAILED' }),
+    ]));
   });
 
   it('enforces role permissions, scopes team assignment, and invalidates a removed issuer', async () => {
@@ -216,6 +291,7 @@ integration('organizations HTTP lifecycle (PostgreSQL)', () => {
     const pending = await invite(admin, org.id, recipient);
     expect((await request(owner, root + `/members/${admin.id}`, 'DELETE')).status).toBe(204);
     expect((await accept(recipient, pending.token)).status).toBe(404);
+    await db.organizationInvitation.update({ where: { id: pending.id }, data: { emailRequestedAt: new Date(0) } });
     const cancelled = await invite(owner, org.id, recipient);
     expect((await request(owner, root + `/invitations/${cancelled.id}`, 'DELETE')).status).toBe(204);
     expect((await accept(recipient, cancelled.token)).status).toBe(404);

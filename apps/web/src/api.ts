@@ -102,7 +102,12 @@ export type Task = {
 };
 export type Page<T> = { items: T[]; total: number; limit: number; offset: number };
 export type Board = { projectId: string; version: number; columns: { status: Status; tasks: Task[] }[] };
-export type Invitation = { id: string; email: string; role: Role; expiresAt: string };
+export type Invitation = {
+  id: string; email: string; role: Role; expiresAt: string;
+  status: 'pending' | 'accepted' | 'expired' | 'revoked';
+  acceptedAt: string | null; revokedAt: string | null; emailRequestedAt: string | null;
+  emailStatus: 'REQUESTED' | 'SUBMITTED' | 'FAILED' | null;
+};
 export type Member = { userId: string; role: Role; user: { email: string } };
 export const orgPath = (org: string) => `/organizations/${org}`;
 export const orgKey = (org: string, ...parts: readonly unknown[]) => ['organization', org, ...parts] as const;

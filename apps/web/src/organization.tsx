@@ -138,9 +138,24 @@ function ProjectDirectory() {
 }
 
 export function Invitations() {
+  const { org } = useOrg();
+  return <>
+    <div className="page-heading"><div><h1>Invitations</h1><p>Invite people to {org.organization.name}.</p></div></div>
+    <InvitationSettings />
+  </>;
+}
+
+export function InvitationSettings() {
   const { orgId } = useOrg();
   return <InvitationManager key={orgId} />;
 }
+
+const emailStates = {
+  REQUESTED: 'Email requested',
+  SUBMITTED: 'Submitted to mail provider. Delivery unconfirmed.',
+  FAILED: 'Email request failed',
+};
+const invitationStates = { pending: 'Pending', accepted: 'Accepted', expired: 'Expired', revoked: 'Revoked' };
 
 function InvitationManager() {
   const { org, orgId } = useOrg();
@@ -149,18 +164,19 @@ function InvitationManager() {
   const path = orgPath(orgId) + '/invitations';
   const invitations = useQuery({
     queryKey, enabled: org.role !== 'MEMBER', queryFn: ({ signal }) => api<Invitation[]>(path, { signal }),
+    refetchInterval: 60_000,
   });
+  const refresh = () => Promise.all([
+    client.invalidateQueries({ queryKey }), client.invalidateQueries({ queryKey: orgKey(orgId, 'onboarding') }),
+  ]);
   const invite = useMutation({
     mutationFn: (data: object) => write<Invitation>(path, data),
-    onSuccess: () => Promise.all([
-      client.invalidateQueries({ queryKey }), client.invalidateQueries({ queryKey: orgKey(orgId, 'onboarding') }),
-    ]),
+    onSettled: refresh,
   });
-  const cancel = useMutation({
-    mutationFn: (id: string) => api(path + '/' + id, { method: 'DELETE' }),
-    onSuccess: () => Promise.all([
-      client.invalidateQueries({ queryKey }), client.invalidateQueries({ queryKey: orgKey(orgId, 'onboarding') }),
-    ]),
+  const recover = useMutation({
+    mutationFn: ({ id, action }: { id: string; action: 'resend' | 'revoke' }) => action === 'resend' ?
+      write<Invitation>(path + '/' + id + '/resend', {}) : api<undefined>(path + '/' + id, { method: 'DELETE' }),
+    onSettled: refresh,
   });
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -168,22 +184,40 @@ function InvitationManager() {
     invite.mutate(Object.fromEntries(new FormData(form)), { onSuccess: () => form.reset() });
   }
   if (org.role === 'MEMBER') return <Empty title="Only organization owners and admins can manage invitations." />;
-  return <><div className="page-heading"><div><h1>Invitations</h1><p>Invite people to {org.organization.name}.</p></div></div>
+  return <>
     <section className="panel dashboard-section"><div className="section-heading"><h2>Send an invitation</h2></div>
       <form className="inline-form" onSubmit={submit}>
         <label>Email address<input name="email" type="email" required /></label>
         <label>Role<select name="role"><option value="MEMBER">Member</option>{org.role === 'OWNER' && <option value="ADMIN">Admin</option>}</select></label>
-        <button className="button primary" disabled={invite.isPending}><Mail size={16} /> Send invitation</button>
+        <button className="button primary" disabled={invite.isPending || recover.isPending}><Mail size={16} /> Send invitation</button>
       </form>
-      <ErrorNotice error={invite.error} />{invite.isSuccess && <p className="notice" role="status">Invitation sent.</p>}
+      <ErrorNotice error={invite.error} />
+      {invite.isSuccess && <p className="notice" role="status">Invitation email submitted. Delivery unconfirmed.</p>}
     </section>
-    <section className="panel dashboard-section"><div className="section-heading"><h2>Pending invitations</h2></div>
-      <ErrorNotice error={invitations.error || cancel.error} />{invitations.isPending && <Loading />}
-      {invitations.data?.length === 0 && <Empty title="No pending invitations" />}
-      {invitations.data?.map((invitation) => <div className="dashboard-row" key={invitation.id}>
-        <strong>{invitation.email}</strong><span className="muted">{invitation.role.toLowerCase()} · Expires {readableDate(invitation.expiresAt)}</span>
-        <button className="button" disabled={cancel.isPending} onClick={() => cancel.mutate(invitation.id)}>Cancel invitation</button>
-      </div>)}
+    <section className="panel dashboard-section"><div className="section-heading"><h2>Invitation history</h2></div>
+      <ErrorNotice error={invitations.error || recover.error} />{invitations.isPending && <Loading />}
+      {recover.isSuccess && <p role="status">{recover.variables.action === 'resend' ?
+        'Replacement email submitted. Delivery unconfirmed.' : 'Invitation revoked.'}</p>}
+      {invitations.data?.length === 0 && <Empty title="No invitations yet" />}
+      {!!invitations.data?.length && <div className="analytics-table-scroll" role="region" aria-label="Invitation history table" tabIndex={0}>
+        <table className="analytics-table"><thead><tr>
+          <th scope="col">Email</th><th scope="col">Role</th><th scope="col">Invitation</th>
+          <th scope="col">Email request</th><th scope="col">Actions</th>
+        </tr></thead><tbody>{invitations.data.map((invitation) => <tr key={invitation.id}>
+          <th scope="row">{invitation.email}</th><td>{invitation.role.toLowerCase()}</td>
+          <td><strong>{invitationStates[invitation.status]}</strong><br />
+            {readableDate(invitation.acceptedAt ?? invitation.revokedAt ?? invitation.expiresAt)}</td>
+          <td>{invitation.emailStatus ? emailStates[invitation.emailStatus] : 'No email request record'}
+            {invitation.emailRequestedAt && <><br />{readableDate(invitation.emailRequestedAt)}</>}</td>
+          <td><div className="actions">
+            {(invitation.status === 'pending' || invitation.status === 'expired') &&
+              <button className="button" disabled={recover.isPending || invite.isPending}
+                onClick={() => recover.mutate({ id: invitation.id, action: 'resend' })}>Resend</button>}
+            {invitation.status === 'pending' && <button className="button" disabled={recover.isPending || invite.isPending}
+              onClick={() => recover.mutate({ id: invitation.id, action: 'revoke' })}>Revoke</button>}
+          </div></td>
+        </tr>)}</tbody></table>
+      </div>}
     </section>
   </>;
 }
