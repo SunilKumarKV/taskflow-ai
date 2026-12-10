@@ -93,6 +93,62 @@ integration('projects and tasks HTTP lifecycle (PostgreSQL)', () => {
     return await response.json() as Item;
   }
 
+  it('previews and imports valid CSV atomically and deduplicates concurrent confirmations', async () => {
+    const project = await create(owner, primary, { name: 'CSV import' });
+    const path = `${primary}/${project.id}`;
+    const endpoint = path + '/tasks/import';
+    const key = randomUUID();
+    const header = 'title,description,status,priority,due_date';
+    const invalid = [
+      header, 'Wrong width,extra', 'Bad status,,BLOCKED,HIGH,', 'Bad date,,TODO,MEDIUM,2027-02-29',
+      'Good row,,,,2027-01-15',
+    ].join('\n');
+    const valid = [
+      header, '"Review launch, copy","First line\nSecond ""quoted"" line",IN_PROGRESS,HIGH,2027-01-15',
+      'Schedule a review,,,,2027-01-15T09:30:00+05:30',
+    ].join('\r\n');
+    const preview = (csv: string) => request(member, endpoint + '/preview', 'POST', { csv });
+    const confirm = (csv: string) => request(member, endpoint, 'POST', { csv, key });
+
+    expect(await (await preview(invalid)).json()).toMatchObject({
+      validCount: 1, rows: [
+        { row: 1, errors: [expect.stringMatching(/Column count/)] },
+        { row: 2, errors: [expect.stringMatching(/^status:/)] },
+        { row: 3, errors: [expect.stringMatching(/^due_date:/)] },
+        { row: 4, errors: [] },
+      ],
+    });
+    expect((await preview(header + '\n"unterminated')).status).toBe(400);
+    expect((await preview('title\n' + 'x\n'.repeat(101))).status).toBe(400);
+    expect((await preview('title\n' + 'é'.repeat(8192))).status).toBe(413);
+    expect((await confirm(invalid)).status).toBe(400);
+    expect(await db.task.count({ where: { projectId: project.id } })).toBe(0);
+    expect((await request(outsider, endpoint + '/preview', 'POST', { csv: valid })).status).toBe(404);
+    expect((await request(outsider, endpoint, 'POST', { csv: valid, key })).status).toBe(404);
+    const foreignImport = `${foreign}/${project.id}/tasks/import`;
+    expect((await request(outsider, foreignImport, 'POST', { csv: valid, key })).status).toBe(404);
+
+    expect(await (await preview('\uFEFF' + valid)).json()).toMatchObject({ validCount: 2 });
+    expect(await db.task.count({ where: { projectId: project.id } })).toBe(0);
+    const results = await Promise.all([confirm(valid), confirm(valid)]);
+    for (const result of results) {
+      expect(result.status).toBe(200);
+      expect(await result.json()).toEqual({ importedCount: 2 });
+    }
+    expect((await confirm(valid + '\nAnother task,,,,' )).status).toBe(409);
+    expect(await (await request(member, path + '/board')).json()).toMatchObject({
+      version: 1,
+      columns: [
+        { status: 'TODO', tasks: [{ title: 'Schedule a review', priority: 'MEDIUM', deadline: '2027-01-15T04:00:00.000Z' }] },
+        { status: 'IN_PROGRESS', tasks: [{
+          title: 'Review launch, copy', description: 'First line\nSecond "quoted" line',
+          priority: 'HIGH', deadline: '2027-01-15T00:00:00.000Z',
+        }] },
+        { status: 'DONE', tasks: [] },
+      ],
+    });
+  });
+
   it('supports project, task, subtask, and label CRUD with role permissions', async () => {
     expect((await fetch(base + primary)).status).toBe(401);
     expect((await request(member, primary, 'POST', { name: 'Denied' })).status).toBe(403);

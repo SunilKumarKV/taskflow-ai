@@ -1,4 +1,6 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { createHash } from 'node:crypto';
+import { previewTaskCsv } from './task-csv';
 import { ActivityAction, AiRequestKind, AiTaskStatus, Prisma, TaskStatus } from '@prisma/client';
 import { EntitlementsService } from '../billing/entitlements.service';
 import { Telemetry } from '../observability/telemetry';
@@ -164,6 +166,37 @@ export class ProjectsService {
     });
     if (firstDone) this.telemetry.record('first_task_moved_to_done', { organizationId: path.orgId });
     return result;
+  }
+
+  previewTaskImport(actor: string, path: ProjectPath, csv: string) {
+    return this.scope.read(actor, path.orgId, async (tx) => {
+      await this.project(tx, projectScope(path));
+      return previewTaskCsv(csv);
+    });
+  }
+
+  importTasks(actor: string, path: ProjectPath, csv: string, key: string) {
+    return this.scope.write(actor, path.orgId, async (tx) => {
+      const scope = projectScope(path);
+      await this.project(tx, scope);
+      const identity = { ...scope, actorId: actor, key };
+      const digest = createHash('sha256').update(csv).digest('hex');
+      const existing = await tx.taskCsvImport.findUnique({
+        where: { organizationId_projectId_actorId_key: identity },
+      });
+      if (existing) {
+        if (existing.digest !== digest) throw new ConflictException('This import key is already associated with another CSV');
+        return { importedCount: existing.importedCount };
+      }
+      const preview = previewTaskCsv(csv);
+      if (preview.validCount !== preview.rows.length) throw new BadRequestException('Fix all CSV row errors before importing');
+      for (const { task } of preview.rows) {
+        await this.appendTask(tx, scope, actor, task!);
+      }
+      await this.advanceBoard(tx, scope);
+      await tx.taskCsvImport.create({ data: { ...identity, digest, importedCount: preview.validCount } });
+      return { importedCount: preview.validCount };
+    });
   }
 
   createTask(actor: string, path: ProjectPath, input: CreateTask) {

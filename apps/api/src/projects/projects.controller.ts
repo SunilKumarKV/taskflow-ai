@@ -5,6 +5,7 @@ import {
   ApiBadRequestResponse, ApiBearerAuth, ApiConflictResponse, ApiCreatedResponse, ApiForbiddenResponse,
   ApiNoContentResponse, ApiNotFoundResponse, ApiOkResponse, ApiOperation, ApiTags, ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
+import { IsNotEmpty, IsString, IsUUID } from 'class-validator';
 import { ThrottlerGuard } from '@nestjs/throttler';
 import { ActorId, OrganizationAccessGuard } from '../organizations/organization-access.guard';
 import {
@@ -13,6 +14,17 @@ import {
   UpdateTask, WriteLabel,
 } from './project.dto';
 import { ProjectsService } from './projects.service';
+
+class TaskCsvBody {
+  @IsString()
+  @IsNotEmpty()
+  csv!: string;
+}
+
+class ConfirmTaskCsvBody extends TaskCsvBody {
+  @IsUUID('4')
+  key!: string;
+}
 
 @ApiTags('projects')
 @ApiBearerAuth()
@@ -80,6 +92,20 @@ export class ProjectsController {
   @ApiCreatedResponse({ type: TaskResponse })
   createTask(@ActorId() actor: string, @Param() path: ProjectPath, @Body() input: CreateTask) {
     return this.projects.createTask(actor, path, input);
+  }
+
+  @Post(':projectId/tasks/import/preview')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Validate CSV task rows without saving them' })
+  previewImport(@ActorId() actor: string, @Param() path: ProjectPath, @Body() { csv }: TaskCsvBody) {
+    return this.projects.previewTaskImport(actor, path, csv);
+  }
+
+  @Post(':projectId/tasks/import')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Validate and atomically import CSV tasks with an idempotency key' })
+  confirmImport(@ActorId() actor: string, @Param() path: ProjectPath, @Body() { csv, key }: ConfirmTaskCsvBody) {
+    return this.projects.importTasks(actor, path, csv, key);
   }
 
   @Get(':projectId/tasks')

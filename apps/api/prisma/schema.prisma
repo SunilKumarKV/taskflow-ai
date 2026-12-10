@@ -169,6 +169,7 @@ model Project {
   labels         ProjectLabel[]
 
   completions TaskCompletion[]
+  csvImports  TaskCsvImport[]
 
   @@unique([organizationId, id])
   @@index([organizationId, createdAt, id])
@@ -381,4 +382,16 @@ model OrganizationFirstTaskDone {
   organizationId String       @id
   recordedAt     DateTime     @default(now()) @db.Timestamptz(3)
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+}
+
+model TaskCsvImport {
+  organizationId String
+  projectId      String
+  actorId        String
+  key            String
+  digest         String
+  importedCount  Int
+  project        Project @relation(fields: [organizationId, projectId], references: [organizationId, id], onDelete: Cascade, map: "TaskCsvImport_project_fkey")
+
+  @@id([organizationId, projectId, actorId, key])
 }

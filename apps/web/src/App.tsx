@@ -1,3 +1,4 @@
+import { TaskImportPage } from './task-import';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowRight, Bell, Building2, ChartNoAxesColumnIncreasing, FolderKanban, LayoutDashboard, LogOut, Mail, Menu, Plus, Settings, X } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
@@ -170,6 +171,7 @@ export default function App() {
         <Route path="projects/:projectId/insights" element={<ProjectInsightsPage />} />
         <Route path="projects/:projectId/activity" element={<ProjectActivity />} />
         <Route path="notifications" element={<Notifications />} />
+        <Route path="projects/:projectId/tasks/import" element={<TaskImportPage />} />
         <Route path="projects/:projectId/tasks/:taskId" element={<TaskDetail />} />
         <Route path="workspaces/:workspaceId" element={<WorkspacePage />} />
         <Route path="invitations" element={<Invitations />} />

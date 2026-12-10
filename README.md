@@ -299,6 +299,20 @@ Supply both `from` and `to` as `YYYY-MM-DD`, or omit them for the most recent 30
 
 Workload and project progress are current snapshots, so the date filter applies to completions and overdue deadlines only. All metrics include subtasks. Completion history begins when the analytics migration is applied. Preexisting Done tasks count toward current progress, but their historical completion dates are unknown.
 
+## CSV task import
+
+Open **Import CSV** on a project's board and download the example. Verified organization members who can create tasks can import. Use a UTF-8, comma-delimited file of at most 16 KiB and 100 task rows. The first record must contain the header. Preview row numbers count task records after the header, so a quoted description can span several lines without changing the row count.
+
+| Header | Accepted values |
+| --- | --- |
+| `title` | Required, 1–200 characters after trimming |
+| `description` | Optional, at most 5,000 characters |
+| `status` | `TODO`, `IN_PROGRESS`, or `DONE`. Blank defaults to `TODO` |
+| `priority` | `LOW`, `MEDIUM`, `HIGH`, or `URGENT`. Blank defaults to `MEDIUM` |
+| `due_date` | Blank, `YYYY-MM-DD` (midnight UTC), or an ISO timestamp with seconds and an explicit offset, such as `2027-01-15T09:30:00+05:30` |
+
+Quote fields containing commas or line breaks and escape a literal double quote by doubling it. Correct and re-upload files with validation errors. Malformed quoting can make row boundaries ambiguous and returns a file-level error with a line number. Confirmation saves every row together. Retries with the same confirmation key and CSV return the original count. Starting a new upload creates a new confirmation, which can import the same rows again.
+
 ## Weekly client reports
 
 Open **Weekly Report** from a project board to preview, edit, and copy a plain-text report. It defaults to the previous completed Monday through Sunday in the organization's timezone. Owners and admins can set an IANA timezone in **Settings**. New and existing organizations default to UTC.

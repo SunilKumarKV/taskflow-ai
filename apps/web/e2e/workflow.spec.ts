@@ -294,4 +294,27 @@ test('release smoke: auth, invitations, tenant isolation, board persistence and 
   await expect(plan.getByRole('row', { name: 'Active members 2 10 Available' })).toBeVisible();
   await expect(plan.getByRole('row', { name: 'AI requests today 3 20 Available' })).toBeVisible();
 
+  await page.goto(new URL(taskHref!, orgUrl).href);
+  await page.getByRole('link', { name: 'Back to board' }).click();
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.getByRole('link', { name: 'Import CSV' }).click();
+  await expect(page.getByRole('link', { name: 'Download example CSV' })).toHaveAttribute('href', '/task-import-example.csv');
+  const upload = page.getByLabel('CSV file');
+  const example = 'title,description,status,priority,due_date\nReview launch copy,"Check headlines, links, and accessibility.",IN_PROGRESS,HIGH,2027-01-15';
+  const rejected = '\nSchedule a review,Share an agenda,BLOCKED,MEDIUM,';
+  const csv = (content: string) => ({ name: 'launch-tasks.csv', mimeType: 'text/csv', buffer: Buffer.from(content) });
+  await upload.setInputFiles(csv(example + rejected));
+  await expect(page.getByRole('heading', { name: 'Import preview' })).toBeVisible();
+  await expect(page.getByText('launch-tasks.csv · 1 valid · 1 with errors')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Import 1 task', exact: true })).toBeDisabled();
+  const screenshot = testInfo.outputPath('csv-import-preview.png');
+  await page.screenshot({ path: screenshot, fullPage: true });
+  await testInfo.attach('csv-import-preview', { path: screenshot, contentType: 'image/png' });
+  await upload.setInputFiles(csv(example + rejected.replace('BLOCKED', 'TODO')));
+  await page.getByRole('button', { name: 'Import 2 tasks' }).click();
+  await expect(page.getByText('2 tasks imported.')).toBeVisible();
+  await page.getByRole('link', { name: 'Open board' }).click();
+  await expect(page.getByRole('link', { name: 'Review launch copy' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Schedule a review' })).toBeVisible();
+
 });
