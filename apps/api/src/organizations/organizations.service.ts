@@ -7,6 +7,7 @@ import { EntitlementsService } from '../billing/entitlements.service';
 import { AuthMail } from '../auth/auth-mail';
 import { digest, newToken } from '../auth/auth.service';
 import { Telemetry } from '../observability/telemetry';
+import { nextUndeliveredReminder } from '../projects/weekly-reminder-clock';
 import { PrismaService } from '../prisma.service';
 import { OrganizationScope, verified } from './organization-scope';
 
@@ -114,9 +115,18 @@ export class OrganizationsService {
   }
 
   setTimezone(userId: string, organizationId: string, timezone: string) {
-    return this.scope.manage(userId, organizationId, (tx) => tx.organization.update({
-      where: { id: organizationId }, data: { timezone }, select: { timezone: true },
-    }));
+    return this.scope.manage(userId, organizationId, async (tx, membership) => {
+      if (timezone === membership.organization.timezone) return { timezone };
+      const now = new Date();
+      const schedules = await tx.weeklyReportReminder.findMany({ where: { organizationId, enabled: true } });
+      for (const { projectId, weekday, minuteOfDay, lastPeriodFrom } of schedules) {
+        await tx.weeklyReportReminder.update({
+          where: { organizationId_projectId: { organizationId, projectId } },
+          data: { nextAt: nextUndeliveredReminder(weekday, minuteOfDay, timezone, now, lastPeriodFrom) },
+        });
+      }
+      return tx.organization.update({ where: { id: organizationId }, data: { timezone }, select: { timezone: true } });
+    });
   }
 
   listMembers(userId: string, organizationId: string) {

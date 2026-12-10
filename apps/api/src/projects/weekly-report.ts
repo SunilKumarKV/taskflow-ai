@@ -24,7 +24,7 @@ function addDays(day: Date, days: number) {
   return new Date(day.getTime() + days * dayMs);
 }
 
-export function weeklyReportRange(dates: ReportDates, timezone: string, now: Date) {
+export function civilCalendar(timezone: string) {
   const format = new Intl.DateTimeFormat('en', {
     timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit',
   });
@@ -47,6 +47,11 @@ export function weeklyReportRange(dates: ReportDates, timezone: string, now: Dat
     return new Date(lower);
   }
 
+  return { localDate, boundary };
+}
+
+export function weeklyReportRange(dates: ReportDates, timezone: string, now: Date) {
+  const { localDate, boundary } = civilCalendar(timezone);
   if ((dates.from === undefined) !== (dates.to === undefined)) {
     throw new BadRequestException('Provide both report dates');
   }

@@ -182,6 +182,8 @@ model Project {
   completions TaskCompletion[]
   csvImports  TaskCsvImport[]
   weeklyReports WeeklyReportSnapshot[]
+  reportReminder WeeklyReportReminder?
+  reminderNotifications InAppNotification[]
 
   @@unique([organizationId, id])
   @@index([organizationId, createdAt, id])
@@ -306,16 +308,21 @@ model InAppNotification {
   id             String             @id @default(uuid())
   organizationId String
   recipientId    String
-  commentId      String
+  commentId      String?
+  reminderProjectId String?
+  reportFrom     String?
+  reportTo       String?
   readAt         DateTime?
   createdAt      DateTime           @default(now())
   recipient      OrganizationMember @relation(fields: [organizationId, recipientId], references: [organizationId, userId], onDelete: Cascade)
-  comment        TaskComment        @relation(fields: [organizationId, commentId], references: [organizationId, id], onDelete: Cascade)
+  comment        TaskComment?       @relation(fields: [organizationId, commentId], references: [organizationId, id], onDelete: Cascade)
+  reminderProject Project?          @relation(fields: [organizationId, reminderProjectId], references: [organizationId, id], onDelete: Cascade, map: "InAppNotification_reportProject_fkey")
 
   @@unique([organizationId, recipientId, commentId])
   @@index([organizationId, recipientId, createdAt, id])
   @@index([organizationId, recipientId, readAt])
   @@index([organizationId, commentId])
+  @@index([organizationId, reminderProjectId])
 }
 
 enum AiTaskStatus {
@@ -422,4 +429,18 @@ model WeeklyReportSnapshot {
 
   @@id([organizationId, projectId, from, to])
   @@index([organizationId, projectId, updatedAt, from, to], map: "WeeklyReportSnapshot_history_idx")
+}
+
+model WeeklyReportReminder {
+  organizationId String
+  projectId      String
+  enabled        Boolean  @default(false)
+  weekday        Int
+  minuteOfDay    Int
+  nextAt         DateTime? @db.Timestamptz(3)
+  lastPeriodFrom String?
+  project        Project  @relation(fields: [organizationId, projectId], references: [organizationId, id], onDelete: Cascade, map: "WeeklyReportReminder_project_fkey")
+
+  @@id([organizationId, projectId])
+  @@index([nextAt])
 }
